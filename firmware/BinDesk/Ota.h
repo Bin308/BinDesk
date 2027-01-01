@@ -16,6 +16,10 @@ uint8_t keyId[32]{},known[32]{};
 char fingerprint[21]{};
 uint32_t incoming=0;
 bool paired=false;
+inline bool hasKey(){
+  for(uint8_t b:known)if(b)return true;
+  return false;
+}
 inline bool pending(){
   esp_ota_img_states_t state;
   return esp_ota_get_state_partition(esp_ota_get_running_partition(),&state)==ESP_OK&&state==ESP_OTA_IMG_PENDING_VERIFY;

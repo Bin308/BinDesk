@@ -14,9 +14,8 @@ Trợ lý để bàn tiếng Việt cho **LCDWIKI ES3C40P**, ESP32-S3 N16R8, mà
 
 ## Nâng cấp không dây
 
-Trên máy, vuốt sang trang **Cài đặt** rồi chạm **Cập nhật**, mở địa chỉ Bin hiển thị bằng điện thoại cùng mạng. Nhập PIN và chọn gói **_OTA.bin**. Kiểm tra mã trên màn hình với **CONFIRM.txt** từ bản phát hành đáng tin cậy rồi chạm xác nhận. Giữ nguồn ổn định. Tệp USB gộp và gói OTA không thể dùng thay nhau.
-
-Bản v1.0 có OTA cục bộ. Chức năng kiểm tra bản mới qua Internet là tùy chọn cần cổng tải đã cấu hình và khóa đã ghép. Kho riêng tư vẫn cần đăng nhập nếu tải bằng trình duyệt. Không có token GitHub hoặc khóa ký riêng trong firmware.
+- **Cập nhật trực tiếp từ GitHub (từ v1.1.1):** Khi đã ghép khóa ký cố định (`BIN_SIGNING_PEM`) và kho ở chế độ Public, Bin tự kiểm tra bản mới trên GitHub Releases khi có Wi-Fi. Khi có bản mới, màn hình chính và ô **Cập nhật** trong **Cài đặt** sẽ báo phiên bản mới; chạm **Cập nhật** để Bin tự tải qua HTTPS, kiểm tra chữ ký rồi chờ bạn chạm xác nhận trên màn hình.
+- **Cập nhật cục bộ qua điện thoại (hoặc ghép khóa lần đầu):** Vuốt sang trang **Cài đặt** → chạm **Wi-Fi**, mở địa chỉ Bin hiển thị bằng điện thoại cùng mạng. Nhập PIN và chọn gói **_OTA.bin**. Kiểm tra mã trên màn hình với **CONFIRM.txt** từ bản phát hành đáng tin cậy rồi chạm xác nhận. Giữ nguồn ổn định. Tệp USB gộp và gói OTA không thể dùng thay nhau.
 
 ## Phát triển
 

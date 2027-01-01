@@ -24,7 +24,7 @@ struct Ui {
   Canvas g;
   Page page=Page::Boot;
   char ip[24]="", ap[22]="",password[18]="",pin[12]="",clock[8]="--:--",date[40]="Chưa đặt giờ",
-       status[72]="Chưa kết nối",notice[112]="",details[100]="",digest[24]="",version[24]="";
+       status[72]="Chưa kết nối",notice[112]="",details[100]="",digest[24]="",version[24]="",latest[20]="";
   bool online=false,apOpen=false,web=false,touchOk=false,nvs=false,codec=false,flipped=false,paired=false;
   int brightness=65, step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0;
   Pose pose;
@@ -163,12 +163,14 @@ struct Ui {
       case Page::Menu: {
         title("Cài đặt");
         const char *names[]={"Wi-Fi","Cập nhật","Kiểm tra","Độ sáng","Xoay 180","Cảm ứng"};
-        char light[16];snprintf(light,sizeof light,"%d%%",brightness);
-        const char *subs[]={online?"Đã kết nối":"Chưa kết nối","Qua điện thoại","Loa và micro",light,
+        char light[16],updSub[28];snprintf(light,sizeof light,"%d%%",brightness);
+        if(latest[0])snprintf(updSub,sizeof updSub,"Có %s",latest);
+        else snprintf(updSub,sizeof updSub,"%s",online?"Từ GitHub":"Cần Wi-Fi");
+        const char *subs[]={online?"Đã kết nối":"Chưa kết nối",updSub,"Loa và micro",light,
                             flipped?"Đã xoay":"Mặc định","Căn 4 góc"};
         for(int i=0;i<6;i++){
           int x=16+(i%3)*152,y=menuTop+(i/3)*100;
-          g.box(x,y,144,88,16,panel);g.dot(x+22,y+27,5,i==0&&!online?pink:ice);
+          g.box(x,y,144,88,16,panel);g.dot(x+22,y+27,5,(i==0&&!online)||(i==1&&latest[0])?pink:ice);
           txt(x+36,y+27,names[i],font18,white,-1);txt(x+16,y+62,subs[i],font15,lavender,-1);
         }
         dots(2);break;

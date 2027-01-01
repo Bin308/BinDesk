@@ -30,9 +30,9 @@ static const char PORTAL[] PROGMEM=R"HTML(<!doctype html>
 <p>Dùng tệp có đuôi <b>_OTA.bin</b>. Giữ nguồn điện ổn định và xác nhận trên màn hình Bin.</p>
 <input id="file" aria-label="Tệp cập nhật" type="file" accept=".bin"><button id="upload">Gửi bản cập nhật</button>
 <progress hidden id="progress" max="100" value="0"></progress>
-<details id="remote" hidden><summary>Cập nhật qua Internet</summary><p><a href="https://github.com/Bin308/BinDesk/releases/latest" target="_blank" rel="noopener noreferrer">Xem bản phát hành trên GitHub</a></p>
-<p>Nếu đã cấu hình cổng tải riêng và ghép khóa, nhập đường dẫn HTTPS của cổng để Bin kiểm tra bản mới.</p>
-<input type="password" autocomplete="off" id="feed" aria-label="Đường dẫn riêng" placeholder="https://…workers.dev/…"><button id="check" class="secondary">Kiểm tra bản mới</button></details></section>
+<details id="remote" hidden><summary>Cập nhật từ GitHub</summary><p><a href="https://github.com/Bin308/BinDesk/releases/latest" target="_blank" rel="noopener noreferrer">Xem bản phát hành trên GitHub</a></p>
+<p>Tải trực tiếp bản mới từ GitHub (cần ghép khóa 1 lần qua tệp _OTA.bin). Để trống ô bên dưới để dùng GitHub, hoặc nhập cổng tải riêng.</p>
+<input type="password" autocomplete="off" id="feed" aria-label="Đường dẫn riêng" placeholder="Để trống = GitHub (hoặc https://…workers.dev/…)"><button id="check" class="secondary">Kiểm tra bản mới</button></details></section>
 <footer>Bin Desk · ES3C40P</footer><output id="msg" aria-live="polite"></output>
 <script>
 const el=id=>document.getElementById(id);
@@ -125,6 +125,6 @@ el('upload').onclick=async()=>{
  if(!f||f.size<1248||f.size>6291680||await f.slice(0,12).text()!=='BINDESK-S3P1')return message('Hãy chọn đúng gói Bin Desk _OTA.bin. Không dùng tệp USB.');
  send('ota',f)
 };
-el('check').onclick=()=>{const u=el('feed').value.trim();if(!u.startsWith('https://'))return message('Nhập đường dẫn HTTPS của cổng tải riêng.');send('check',u)};
+el('check').onclick=()=>{const u=el('feed').value.trim();if(u&&!u.startsWith('https://'))return message('Nhập đường dẫn HTTPS hoặc để trống để tải từ GitHub.');send('check',u||'github')};
 fetch('/mode',{cache:'no-store'}).then(r=>r.text()).then(t=>{el('wifi').hidden=t!=='ap';el('remote').hidden=t!=='lan';if(t==='ap')autoScan()}).catch(()=>message('Mở lại mục Wi-Fi trên Bin.'));
 </script></html>)HTML";

@@ -43,6 +43,25 @@ int main(){
   memcpy(h.h+12,&version,4);h.h[17]=4;h.h[143]=72;
   assert(h.valid(1248,1024));assert(!h.valid(1249,1024));assert(!h.valid(1248,1023));
   h.h[0]=0xe9;assert(!h.valid(1248,1024));
+  // GitHub release tag and redirect URL validation
+  {
+    uint32_t rel=0;char tag[20]{};
+    assert(Package::parseTag("https://github.com/Bin308/BinDesk/releases/tag/v1.2.3",rel,tag,sizeof tag));
+    assert(rel==10203&&strcmp(tag,"v1.2.3")==0);
+    assert(Package::parseTag("/Bin308/BinDesk/releases/tag/v12.0.99?foo=1",rel,tag,sizeof tag));
+    assert(rel==120099&&strcmp(tag,"v12.0.99")==0);
+    assert(!Package::parseTag("https://github.com/Bin308/BinDesk/releases/tag/v01.2.3",rel,tag,sizeof tag));
+    assert(!Package::parseTag("https://github.com/Bin308/BinDesk/releases/tag/v1.2.3-rc1",rel,tag,sizeof tag));
+    assert(!Package::parseTag("https://github.com/Bin308/BinDesk/releases",rel,tag,sizeof tag));
+    assert(Package::validAssetUrl("https://github.com/Bin308/BinDesk/releases/download/v1.1.1/BinDesk_ES3C40P_v1.1.1_OTA.bin"));
+    assert(Package::validAssetUrl("https://objects.githubusercontent.com/github-production-release-asset/123?sig=abc"));
+    assert(Package::validAssetUrl("https://release-assets.githubusercontent.com/a/b"));
+    assert(!Package::validAssetUrl("http://github.com/a/b"));
+    assert(!Package::validAssetUrl("https://evilgithub.com/a/b"));
+    assert(!Package::validAssetUrl("https://github.com@evil.com/a/b"));
+    assert(!Package::validAssetUrl("https://.githubusercontent.com/a/b"));
+    assert(!Package::validAssetUrl("https://github.com/a b"));
+  }
   Ui ui;
   std::vector<Color> frame(480*320+2,0x7bde);ui.g.buf=&frame[1];
   auto run=[&](Page p,const char *file){

@@ -40,10 +40,16 @@ Lệnh đọc phải thành công. Với bản 16 MB, kết quả cuối là **1
 - Chạm Cảm ứng (hoặc ô Cảm ứng trong Cài đặt) để thử bốn điểm theo thứ tự. Nếu chạm không khớp, thử giữ BOOT 3 giây. Bài thử thoát sau 30 giây.
 - Khi mở Kiểm tra, nói gần micro để quan sát thanh tín hiệu. Chạm Thử loa để phát hai nốt nhỏ từ loa phía sau. Không lưu hoặc truyền giọng nói. Thoát màn hình sẽ dừng I2S. Kiểm tra khả năng nghe trực tiếp vì máy không thể tự xác nhận loa phát ra âm thanh.
 
-## 5. Nạp bản tiếp theo qua Wi-Fi
+## 5. Nạp bản tiếp theo qua Wi-Fi và GitHub
 
+**Cách 1: Cập nhật trực tiếp từ GitHub (sau khi đã ghép khóa ký cố định)**
+1. Chuyển kho `Bin308/BinDesk` sang Public và cài secret `BIN_SIGNING_PEM` trên GitHub để mọi bản phát hành dùng chung một khóa ký.
+2. Khi Bin có Wi-Fi và đã đồng bộ giờ, Bin tự kiểm tra bản mới sau 15 giây (và mỗi 6 giờ). Nếu có bản mới, màn hình chính báo `Có bản mới vX.Y.Z`.
+3. Vuốt sang **Cài đặt** → chạm **Cập nhật**. Bin tự tải `_OTA.bin` từ GitHub qua HTTPS, kiểm tra chữ ký rồi hiện màn hình xác nhận. Chạm **Cài đặt** để khởi động lại vào bản mới.
+
+**Cách 2: Nạp tệp _OTA.bin từ điện thoại (dùng khi ghép khóa lần đầu hoặc cài bản thử)**
 1. Tải gói **_OTA.bin** và **CONFIRM.txt** từ cùng một bản phát hành đáng tin cậy. Không dùng tệp USB, tệp ZIP hoặc tệp .ino.bin của Arduino.
-2. Trên màn hình Bin chọn Cập nhật. Kết nối điện thoại như phần 3. Chọn tệp cập nhật và nhập PIN. Chờ thiết bị kiểm tra gói.
+2. Trên màn hình Bin, vuốt sang **Cài đặt** → chạm **Wi-Fi**. Kết nối điện thoại như phần 3. Chọn tệp cập nhật và nhập PIN. Chờ thiết bị kiểm tra gói.
 3. Đối chiếu 20 ký tự trên thiết bị với **CONFIRM.txt** từ nguồn phát hành. Không dùng mã từ trang HTTP làm căn cứ duy nhất. Hủy nếu khác, không biết nguồn, hoặc không chủ động cập nhật.
 4. Với khóa mới, chạm Tin và cài sau khi đã đối chiếu. Bin lưu dấu vân tay khóa khi khởi động và kiểm tra thành công. Với khóa đã ghép, chạm Cài đặt. Sau 2 phút không xác nhận, bản tải bị bỏ qua. Giữ nguồn ổn định đến khi máy khởi động xong.
 5. Mở Kiểm tra để xem phiên bản. Chỉ cần nạp một lần bằng USB cho v1.0.0. Gói OTA cùng phiên bản dùng để thử đường cập nhật nếu cần.

@@ -14,7 +14,7 @@ struct WifiProfile {char ssid[33];char pass[64];} saved{};
 struct Gesture {bool down=false,consumed=false,moved=false,longDone=false;Point start{},last{};uint64_t at=0;} gest;
 uint64_t ms(){return esp_timer_get_time()/1000ULL;}
 bool paint=true,facePaint=false,dimmed=false,isTestBoot=false,changing=false,mdns=false,bootHeld=false;
-uint64_t started=0,webEnd=0,autoClose=0,checkAt=0,bootAt=0,clockAt=0,retryAt=0,nextTap=0,nextMic=0,nextTry=0,lastFrame=0;
+uint64_t started=0,webEnd=0,autoClose=0,checkAt=0,bootAt=0,clockAt=0,retryAt=0,nextTap=0,nextMic=0,nextTry=0,lastFrame=0,nextGhCheck=0;
 int mask=0,hour=-1;
 void draw(){
   ui.draw();Panel::show(ui.g.buf,ui.flipped);paint=facePaint=false;lastFrame=ms();
@@ -138,7 +138,15 @@ void tap(int x,int y){
   if(ui.page==Page::Menu){
     if(y<60&&x>350){home();return;}
     switch(Bin::menuTile(x,y)){
-      case 0: case 1: portal(false);break;
+      case 0: portal(false);break;
+      case 1:
+        if(!ui.online)portal(false);
+        else{
+          if(ui.web)closeWeb();
+          if(Github::startDownload()){to(Page::Progress);strlcpy(ui.notice,"Đang kiểm tra GitHub",sizeof ui.notice);ui.progress=0;}
+          else notify("Đang kiểm tra cập nhật","Thử lại sau vài giây",3);
+        }
+        break;
       case 2: openTest();break;
       case 3: cycleLight();break;
       case 4: changeRotation();break;
@@ -202,6 +210,33 @@ void pollInput(uint64_t now){
   else if(!gest.moved)tap(gest.start.x,gest.start.y);
 }
 void networkEvent(){
+  if(Github::latestRelease.load()>BIN_RELEASE&&strcmp(ui.latest,Github::latestTag)){
+    strlcpy(ui.latest,Github::latestTag,sizeof ui.latest);paint=true;
+  }
+  Github::State gs=Github::state.load();
+  if(gs==Github::State::Downloading){
+    if(ui.page!=Page::Progress){to(Page::Progress);strlcpy(ui.notice,"Đang kiểm tra GitHub",sizeof ui.notice);ui.progress=0;}
+    int n=Ota::percent;
+    if(n>0&&strcmp(ui.notice,"Đang tải bản mới")){strlcpy(ui.notice,"Đang tải bản mới",sizeof ui.notice);paint=true;}
+    if(ui.progress!=n){ui.progress=n;paint=true;}
+    return;
+  }
+  if(gs==Github::State::Done){
+    Github::state=Github::State::Idle;
+    home();to(Page::Confirm);autoClose=ms()+120000;gest.consumed=true;
+    ui.paired=Ota::paired;
+    snprintf(ui.version,sizeof ui.version,"Bin  v%u.%u.%u",unsigned(Ota::incoming/10000),unsigned(Ota::incoming/100%100),unsigned(Ota::incoming%100));
+    strlcpy(ui.digest,Ota::fingerprint,sizeof ui.digest);
+    return;
+  }
+  if(gs==Github::State::UpToDate){
+    Github::state=Github::State::Idle;
+    home();notify("Bin đã ở bản mới nhất","Phiên bản v" BIN_VERSION,4,Expr::Happy);return;
+  }
+  if(gs==Github::State::Failed){
+    Github::state=Github::State::Idle;
+    home();notify(Github::error,"Bản đang chạy vẫn được giữ lại");return;
+  }
   Event ev=Portal::action.load();
   if(ev==Event::Idle)return;
   if(ev==Event::Busy){
@@ -257,7 +292,14 @@ void clockTick(uint64_t now){
       paint=true;
     }
   }
-  strlcpy(ui.status,!ui.online?"Mở Cài đặt để nối Wi-Fi":local.tm_year<124?"Đang đồng bộ giờ":"Giờ Việt Nam",sizeof ui.status);
+  if(!ui.online)strlcpy(ui.status,"Mở Cài đặt để nối Wi-Fi",sizeof ui.status);
+  else if(local.tm_year<124)strlcpy(ui.status,"Đang đồng bộ giờ",sizeof ui.status);
+  else if(ui.latest[0])snprintf(ui.status,sizeof ui.status,"Có bản mới %s",ui.latest);
+  else strlcpy(ui.status,"Giờ Việt Nam",sizeof ui.status);
+  if(ui.online&&valid&&!ui.web&&!changing&&Portal::action==Event::Idle&&Github::state==Github::State::Idle){
+    if(!nextGhCheck)nextGhCheck=now+15000;
+    else if(now>=nextGhCheck){nextGhCheck=now+6ULL*3600*1000;Github::startCheck();}
+  }
   if(ui.web&&Portal::action==Event::Idle){
     if(now>=webEnd){home();return;}
     ui.remain=(webEnd-now+999)/1000;paint=true;

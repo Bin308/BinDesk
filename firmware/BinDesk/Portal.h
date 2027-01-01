@@ -4,7 +4,7 @@
 #include <esp_crt_bundle.h>
 #include <esp_wifi.h>
 #include "Web.h"
-#include "Ota.h"
+#include "Github.h"
 namespace Portal {
 enum class Event { Idle, Busy, Wifi, Rotate, Staged, Failed, Close };
 std::atomic<Event> action{Event::Idle};
@@ -37,6 +37,7 @@ bool validURL(const char* s){
   return true;
 }
 const char *download(const char *url){
+  if(!strcmp(url,"github"))return Github::downloadLatest();
   if(!validURL(url))return "Sai địa chỉ cổng tải";
   if(time(nullptr)<1735689600)return "Hãy đồng bộ giờ trước";
   esp_http_client_config_t cfg={};cfg.url=url;cfg.crt_bundle_attach=esp_crt_bundle_attach;
@@ -88,7 +89,7 @@ esp_err_t handle(httpd_req_t *r){
     if(++failures>=5){accepting=false;action=Event::Close;}
     reply(r,"Sai PIN hoặc phiên đã đóng.","403 Forbidden");return ESP_FAIL;
   }
-  if(action!=Event::Idle){reply(r,"Bin đang bận.","409 Conflict");return ESP_FAIL;}
+  if(action!=Event::Idle||Github::state!=Github::State::Idle){reply(r,"Bin đang bận.","409 Conflict");return ESP_FAIL;}
   size_t n=r->content_len;
   bool upload=!strcmp(r->uri,"/ota");
   char data[225]{};
