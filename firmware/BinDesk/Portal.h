@@ -2,6 +2,7 @@
 #include <esp_http_server.h>
 #include <esp_http_client.h>
 #include <esp_crt_bundle.h>
+#include <esp_wifi.h>
 #include "Web.h"
 #include "Ota.h"
 namespace Portal {
@@ -51,6 +52,31 @@ const char *download(const char *url){
   esp_http_client_cleanup(c);
   return result;
 }
+// Run one scan at a time on the HTTP server task, separate from the display loop.
+// Use a bounded text response. Never return BSSIDs, saved profiles or passwords.
+esp_err_t scanNetworks(httpd_req_t *r){
+  wifi_mode_t mode;
+  const char *failed="Chưa dò được Wi-Fi. Thử lại hoặc nhập tên mạng.";
+  if(esp_wifi_get_mode(&mode)!=ESP_OK||mode!=WIFI_MODE_APSTA)
+    return reply(r,failed,"503 Service Unavailable");
+  constexpr size_t limit=64;
+  char networks[limit*41+1]{};
+  size_t used=0;
+  uint16_t count=0;
+  bool ok=esp_wifi_scan_start(nullptr,true)==ESP_OK && esp_wifi_scan_get_ap_num(&count)==ESP_OK;
+  for(uint16_t i=0;ok && i<count && i<limit;++i){
+    wifi_ap_record_t ap{};
+    if(esp_wifi_scan_get_ap_record(&ap)!=ESP_OK){ok=false;break;}
+    ap.ssid[32]=0;
+    const char *name=reinterpret_cast<const char*>(ap.ssid);
+    if(!*name || strpbrk(name,"\r\n\t"))continue;
+    int n=snprintf(networks+used,sizeof networks-used,"%d\t%d\t%s\n",int(ap.rssi),ap.authmode==WIFI_AUTH_OPEN?0:1,name);
+    if(n<0 || size_t(n)>=sizeof networks-used){ok=false;break;}
+    used+=n;
+  }
+  esp_wifi_clear_ap_list();
+  return ok?reply(r,networks):reply(r,failed,"503 Service Unavailable");
+}
 esp_err_t handle(httpd_req_t *r){
   if(!accepting)return ESP_FAIL;
   if(r->method==HTTP_GET){
@@ -68,6 +94,7 @@ esp_err_t handle(httpd_req_t *r){
   char data[225]{};
   if(!upload&&(!n||n>=sizeof data||!receive(r,(uint8_t*)data,n)||strlen(data)!=n))
     return reply(r,"Dữ liệu không hợp lệ","400 Bad Request");
+  if(!strcmp(r->uri,"/scan")&&direct)return scanNetworks(r);
   if(!strcmp(r->uri,"/wifi")&&direct){
     char *pass=strchr(data,'\n');if(!pass)return reply(r,"Thiếu tên mạng","400 Bad Request");
     *pass++=0;

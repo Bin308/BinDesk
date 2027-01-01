@@ -26,7 +26,7 @@ void notify(const char *s,const char *more="",int seconds=6){
 void closeWeb(){
   Portal::stop();ui.web=false;
   if(mdns){MDNS.end();mdns=false;}
-  if(ui.apOpen){WiFi.softAPdisconnect(true);ui.apOpen=false;}
+  if(ui.apOpen){WiFi.softAPdisconnect(true);WiFi.mode(WIFI_OFF);ui.apOpen=false;}
   ui.qrSize=0;ui.password[0]=0;ui.pin[0]=0;webEnd=0;
 }
 void connect(const char *name,const char *pass){
@@ -47,13 +47,17 @@ void qrCallback(esp_qrcode_handle_t handle){
 void portal(bool setup){
   closeWeb();char code[120];
   if(setup||!WiFi.isConnected()){
-    WiFi.disconnect(false,false);WiFi.mode(WIFI_AP);
+    // Stop any previous connection attempt before opening the setup network.
+    WiFi.setAutoReconnect(false);WiFi.disconnect(false,false);WiFi.mode(WIFI_AP);
     snprintf(ui.ap,sizeof ui.ap,"Bin-%04X",unsigned(ESP.getEfuseMac()>>32)&65535);
     const char *letters="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     for(int i=0;i<10;i++)ui.password[i]=letters[esp_random()%32];
     ui.password[10]=0;
     ui.apOpen=WiFi.softAP(ui.ap,ui.password,1,0,1);
     if(!ui.apOpen){WiFi.mode(WIFI_OFF);connect(saved.ssid,saved.pass);notify("Lỗi mở Wi-Fi","Thử lại sau vài giây");return;}
+    // Keep the phone on our AP. The idle station only listens for nearby networks.
+    // If STA cannot start, the AP still supports manual entry and OTA.
+    WiFi.enableSTA(true);
     strlcpy(ui.ip,WiFi.softAPIP().toString().c_str(),sizeof ui.ip);
     snprintf(code,sizeof code,"WIFI:T:WPA;S:%s;P:%s;;",ui.ap,ui.password);
   }else{
