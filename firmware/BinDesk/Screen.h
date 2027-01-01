@@ -6,13 +6,19 @@
 #include <stdio.h>
 #include <string.h>
 namespace Bin {
-enum class Page { Boot,Home,Face,Network,Manage,Test,Calibrate,Progress,Confirm,Notice,Install,Menu };
+enum class Page { Boot,Home,Face,Network,Manage,Test,Calibrate,Progress,Confirm,Notice,Install,Menu,Wash };
 // Swipe carousel: Face <- Home -> Menu. Columns that change when only the face moves.
 struct Span { int left,right; };
-inline Span faceColumns(Page p){return p==Page::Face?Span{80,431}:p==Page::Home?Span{0,231}:Span{0,479};}
+inline Span faceColumns(Page p){return p==Page::Face?Span{72,439}:p==Page::Home?Span{0,235}:Span{0,479};}
+// Minute-by-minute pixel shift to prevent IPS image retention on static clock/UI elements.
+inline Point shiftOffset(int s){
+  constexpr int dx[5]={0,2,-2,4,-4}, dy[3]={0,3,-3};
+  if(s<0)s=0;
+  return {dx[s%5],dy[(s/5)%3]};
+}
 constexpr Color night=hex(0x0c1025), lavender=hex(0xcecff8), ice=hex(0x82f5d8), pink=hex(0xfc99b7),
                 panel=hex(0x292d4f), lightPanel=hex(0x3c4066),muted=hex(0xa1acd9),deep=hex(0x0f2531),
-                mouthDark=hex(0x1a1e38),glint=hex(0xdffff4);
+                mouthDark=hex(0x1a1e38),glint=hex(0xdffff4),softWhite=hex(0xdde6ff);
 // Menu tiles: 3 x 2, 144 x 88, columns every 152 px from x=16, rows every 100 px.
 constexpr int menuTop=70;
 inline int menuTile(int x,int y){
@@ -26,7 +32,7 @@ struct Ui {
   char ip[24]="", ap[22]="",password[18]="",pin[12]="",clock[8]="--:--",date[40]="Chưa đặt giờ",
        status[72]="Chưa kết nối",notice[112]="",details[100]="",digest[24]="",version[24]="",latest[20]="";
   bool online=false,apOpen=false,web=false,touchOk=false,nvs=false,codec=false,flipped=false,paired=false;
-  int brightness=65, step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0;
+  int brightness=65, step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0,shift=0;
   Pose pose;
   Expr noticeFace=Expr::Neutral;
   Color *cache=nullptr;  // optional second frame buffer holding the last background
@@ -140,11 +146,12 @@ struct Ui {
   void title(const char *text){
     txt(20,29,text,font22,white,-1);button(365,8,98,"Về",false,42);
   }
-  void brand(){
-    g.dot(23,28,5,ice);txt(36,28,"Bin",font22,white,-1);g.rect(79,19,1,18,lightPanel);
-    txt(94,29,online?"Đã kết nối":"Ngoại tuyến",font15,online?ice:lavender,-1);
+  void brand(Point off={0,0}){
+    int ox=off.x/2,oy=off.y/2;
+    g.dot(23+ox,28+oy,5,ice);txt(36+ox,28+oy,"Bin",font22,softWhite,-1);g.rect(79+ox,19+oy,1,18,lightPanel);
+    txt(94+ox,29+oy,online?"Đã kết nối":"Ngoại tuyến",font15,online?ice:lavender,-1);
     char b[32];snprintf(b,sizeof b,"Sáng %d%%",brightness);
-    g.box(353,9,111,39,15,panel);txt(408,29,b,font15);
+    g.box(353+ox,9+oy,111,39,15,panel);txt(408+ox,29+oy,b,font15,softWhite);
   }
   void draw(){
     background(page==Page::Home||page==Page::Face||page==Page::Boot||page==Page::Menu);
@@ -152,14 +159,19 @@ struct Ui {
     switch(page){
       case Page::Boot:
         face(240,115,1,pose);txt(240,195,"Bin Desk",font22);txt(240,224,"v" BIN_VERSION,font15,ice);break;
-      case Page::Home:
-        brand();face(112,158,1,pose);
-        txt(338,112,clock,font56);txt(338,160,date,font18,lavender);
-        txt(338,189,touchOk?status:"Lỗi cảm ứng",font15,touchOk?ice:pink);
-        txt(240,274,"Vuốt ngang để xem khuôn mặt và cài đặt",font15,muted);dots(1);
+      case Page::Home: {
+        Point off=shiftOffset(shift);
+        brand(off);face(112+off.x,158+off.y,1,pose);
+        txt(338+off.x,112+off.y,clock,font56,softWhite);txt(338+off.x,160+off.y,date,font18,lavender);
+        txt(338+off.x,189+off.y,touchOk?status:"Lỗi cảm ứng",font15,touchOk?ice:pink);
+        txt(240+off.x,274+off.y,"Vuốt ngang để xem khuôn mặt và cài đặt",font15,muted);dots(1);
         break;
-      case Page::Face:
-        face(240,138,2,pose);txt(240,262,clock,font36);dots(0);break;
+      }
+      case Page::Face: {
+        Point off=shiftOffset(shift);
+        face(240+off.x,138+off.y,2,pose);txt(240+off.x,262+off.y,clock,font36,softWhite);dots(0);
+        break;
+      }
       case Page::Menu: {
         title("Cài đặt");
         const char *names[]={"Wi-Fi","Cập nhật","Kiểm tra","Độ sáng","Xoay 180","Cảm ứng"};
@@ -220,7 +232,10 @@ struct Ui {
           if(volume>0)g.box(96,171,volume*360/100,15,7,ice);
         }
         txt(240,217,"Bin Desk  v" BIN_VERSION "   ·   ES3C40P",font15,muted);
-        button(16,249,142,"Thử loa",true);button(168,249,144,"Cảm ứng");button(322,249,142,"Xoay 180");
+        button(16,249,142,"Thử loa",true);button(168,249,144,"Cảm ứng");button(322,249,142,"Xả ảnh");
+        break;
+      case Page::Wash:
+        txt(240,150,"Đang xả lưu ảnh",font22);txt(240,185,"Chạm màn hình để dừng",font15,lavender);
         break;
       case Page::Calibrate: {
         txt(240,123,"Chạm lần lượt vào dấu tròn",font22);

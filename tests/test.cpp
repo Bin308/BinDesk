@@ -96,12 +96,18 @@ int main(){
   std::vector<Color> ref(480*320);
   for(Page page:{Page::Home,Page::Face,Page::Boot}){
     Span c=page==Page::Boot?Span{120,360}:faceColumns(page);
-    ui.pose=Pose();ui.page=page;ui.draw();std::copy(ui.g.buf,ui.g.buf+480*320,ref.begin());
-    for(const Pose &p:poses){
-      ui.pose=p;ui.draw();assert(frame.front()==0x7bde&&frame.back()==0x7bde);
-      for(int y=0;y<320;y++)for(int x=0;x<480;x++)if(x<c.left||x>c.right)assert(ui.g.buf[y*480+x]==ref[y*480+x]);
+    for(int sh:{0,8,14}){
+      ui.shift=sh;
+      ui.pose=Pose();ui.page=page;ui.draw();std::copy(ui.g.buf,ui.g.buf+480*320,ref.begin());
+      for(const Pose &p:poses){
+        ui.pose=p;ui.draw();assert(frame.front()==0x7bde&&frame.back()==0x7bde);
+        for(int y=0;y<320;y++)for(int x=0;x<480;x++)if(x<c.left||x>c.right)assert(ui.g.buf[y*480+x]==ref[y*480+x]);
+      }
     }
   }
+  ui.shift=0;
+  run(Page::Wash,nullptr);
+  for(int s=0;s<15;s++){auto o=shiftOffset(s);assert(abs(o.x)<=4&&abs(o.y)<=3);}
   const char *names[]={"neutral","happy","sad","surprised","love","yawn","sleepy","sleep"};
   for(int e=0;e<8;e++){
     char file[40];snprintf(file,sizeof file,"face_%s.ppm",names[e]);

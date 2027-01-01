@@ -13,11 +13,16 @@ struct WifiProfile {char ssid[33];char pass[64];} saved{};
 // One finger. Taps fire on release so a horizontal drag can switch pages instead.
 struct Gesture {bool down=false,consumed=false,moved=false,longDone=false;Point start{},last{};uint64_t at=0;} gest;
 uint64_t ms(){return esp_timer_get_time()/1000ULL;}
-bool paint=true,facePaint=false,dimmed=false,isTestBoot=false,changing=false,mdns=false,bootHeld=false;
-uint64_t started=0,webEnd=0,autoClose=0,checkAt=0,bootAt=0,clockAt=0,retryAt=0,nextTap=0,nextMic=0,nextTry=0,lastFrame=0,nextGhCheck=0;
-int mask=0,hour=-1;
+bool paint=true,facePaint=false,dimmed=false,screenOff=false,isTestBoot=false,changing=false,mdns=false,bootHeld=false;
+uint64_t started=0,webEnd=0,autoClose=0,checkAt=0,bootAt=0,clockAt=0,retryAt=0,nextTap=0,nextMic=0,nextTry=0,lastFrame=0,nextGhCheck=0,washEnd=0,nextWash=0;
+int mask=0,hour=-1,washStep=0;
+void wakeScreen(){
+  if(!screenOff)return;
+  screenOff=false;dimmed=false;Panel::sleep(false);paint=true;
+}
 void draw(){
   ui.draw();Panel::show(ui.g.buf,ui.flipped);paint=facePaint=false;lastFrame=ms();
+  if(!screenOff&&ui.page!=Page::Wash)Panel::brightness(dimmed?max(6,ui.brightness/5):ui.brightness);
 }
 // Only the face changed: send just the columns it occupies.
 void drawFace(){
@@ -27,6 +32,8 @@ void drawFace(){
 bool lively(Page p){return p==Page::Home||p==Page::Face;}
 void to(Page p){
   if(ui.page==Page::Test&&p!=Page::Test)Sound::stop();
+  if(ui.page==Page::Wash&&p!=Page::Wash)Panel::brightness(ui.brightness);
+  if(p!=Page::Home&&p!=Page::Face)wakeScreen();
   if(lively(p)&&!lively(ui.page))mind.wake(ms());
   ui.page=p;paint=true;autoClose=0;
 }
@@ -88,7 +95,11 @@ void changeRotation(){
 void startCal(){ui.step=0;to(Page::Calibrate);autoClose=ms()+30000;}
 void cycleLight(){
   ui.brightness=ui.brightness==65?100:ui.brightness==100?20:ui.brightness==20?40:65;
-  if(ui.nvs)prefs.putUChar("light",ui.brightness);Panel::brightness(ui.brightness);dimmed=false;paint=true;
+  if(ui.nvs)prefs.putUChar("light",ui.brightness);wakeScreen();Panel::brightness(ui.brightness);dimmed=false;paint=true;
+}
+void startWash(){
+  washStep=0;washEnd=ms()+20000;nextWash=0;
+  to(Page::Wash);Panel::brightness(max(65,ui.brightness));
 }
 void openTest(){to(Page::Test);ui.codec=Sound::begin();ui.volume=0;}
 void accept(){
@@ -167,7 +178,7 @@ void tap(int x,int y){
     if(ui.page==Page::Test){
       if(x<163){if(!Sound::test())notify("Không phát được âm","Kiểm tra ES8311 và loa");}
       else if(x<318)startCal();
-      else changeRotation();
+      else startWash();
     }else if(!ui.web||(!ui.apOpen&&x<235))portal(true);
     else home();
   }
@@ -176,7 +187,11 @@ void pollInput(uint64_t now){
   if(ui.page==Page::Progress||ui.page==Page::Install){gest.consumed=true;return;}
   bool down=digitalRead(0)==LOW;
   if(!down&&bootAt){
-    if(!bootHeld&&now-bootAt>40&&ui.page!=Page::Confirm&&ui.page!=Page::Calibrate)changeRotation();
+    if(!bootHeld&&now-bootAt>40&&ui.page!=Page::Confirm&&ui.page!=Page::Calibrate){
+      if(screenOff){wakeScreen();mind.wake(now);}
+      else if(ui.page==Page::Wash)openTest();
+      else changeRotation();
+    }
     bootAt=0;bootHeld=false;
   }
   if(down&&!bootAt)bootAt=now;
@@ -191,7 +206,9 @@ void pollInput(uint64_t now){
     Point p=Bin::touch(rx,ry,ui.flipped,mask);
     if(!gest.down){
       gest={};gest.down=true;gest.start=gest.last=p;gest.at=now;
-      if(dimmed||mind.asleep)gest.consumed=true;  // the first touch only wakes Bin
+      if(ui.page==Page::Wash){gest.consumed=true;openTest();return;}
+      if(screenOff||dimmed||mind.asleep)gest.consumed=true;  // the first touch only wakes Bin
+      wakeScreen();
       mind.wake(now);
       // Calibration needs raw coordinates, taken on press.
       if(ui.page==Page::Calibrate){gest.consumed=true;calibrate(rx,ry);}
@@ -284,6 +301,8 @@ void clockTick(uint64_t now){
   time_t cur=time(nullptr);tm local={};localtime_r(&cur,&local);
   bool valid=local.tm_year>=124&&local.tm_year<200;
   hour=valid?local.tm_hour:-1;
+  int nextShift=valid?(local.tm_min%15):int((now/60000)%15);
+  if(ui.shift!=nextShift){ui.shift=nextShift;if(lively(ui.page))paint=true;}
   if(valid){
     char b[10];strftime(b,sizeof b,"%H:%M",&local);
     if(strcmp(b,ui.clock)){
@@ -363,19 +382,34 @@ void tick(){
   if(!ui.web&&webEnd&&now>=webEnd)home();
   if(Portal::action==Event::Idle)pollInput(ms());
   now=ms();
+  if(ui.page==Page::Wash){
+    if(now>=washEnd)openTest();
+    else if(now>=nextWash){Panel::washFrame(washStep++);nextWash=now+180;}
+    delay(4);return;
+  }
   if(lively(ui.page)){
     Bin::Pose p=mind.update(now,hour,ui.online,saved.ssid[0]!=0);
     if(p!=ui.pose&&(paint||now-lastFrame>=30)){ui.pose=p;facePaint=true;}
+    // At night, put the LCD into Sleep-In after 15 min idle so the glass rests with zero DC bias.
+    bool night=hour>=22||(hour>=0&&hour<6);
+    bool wantOff=mind.asleep&&night&&(now-mind.lastTouch>15*Bin::Engine::minute);
+    if(wantOff&&!screenOff){screenOff=true;Panel::sleep(true);}
+    else if(!wantOff&&screenOff){wakeScreen();}
     // Dim the backlight while Bin sleeps; any touch restores it.
-    if(mind.asleep!=dimmed){
-      dimmed=mind.asleep;Panel::brightness(dimmed?max(6,ui.brightness/4):ui.brightness);
+    if(!screenOff&&mind.asleep!=dimmed){
+      dimmed=mind.asleep;Panel::brightness(dimmed?max(6,ui.brightness/5):ui.brightness);
     }
-  }else if(dimmed){dimmed=false;Panel::brightness(ui.brightness);}
+  }else{
+    wakeScreen();
+    if(dimmed){dimmed=false;Panel::brightness(ui.brightness);}
+  }
   if(ui.page==Page::Test&&now>=nextMic){
     int n=Sound::level();ui.volume=max(n,ui.volume-8);nextMic=now+140;paint=true;
   }
-  if(paint)draw();
-  else if(facePaint)drawFace();
+  if(!screenOff){
+    if(paint)draw();
+    else if(facePaint)drawFace();
+  }
   delay(4);
 }
 }

@@ -39,6 +39,7 @@ Lệnh đọc phải thành công. Với bản 16 MB, kết quả cuối là **1
 - Trong Cài đặt, chạm Kiểm tra. Dải màu từ trái sang phải là đỏ, xanh lá, xanh dương, trắng, đen. Kiểm tra flash 16 MB và PSRAM 8 MB.
 - Chạm Cảm ứng (hoặc ô Cảm ứng trong Cài đặt) để thử bốn điểm theo thứ tự. Nếu chạm không khớp, thử giữ BOOT 3 giây. Bài thử thoát sau 30 giây.
 - Khi mở Kiểm tra, nói gần micro để quan sát thanh tín hiệu. Chạm Thử loa để phát hai nốt nhỏ từ loa phía sau. Không lưu hoặc truyền giọng nói. Thoát màn hình sẽ dừng I2S. Kiểm tra khả năng nghe trực tiếp vì máy không thể tự xác nhận loa phát ra âm thanh.
+- Nếu màn hình IPS bị bóng mờ lưu ảnh, mở Kiểm tra → chạm **Xả ảnh** để chạy chu trình quét màu 20 giây (chạm màn hình để dừng sớm). Từ v1.1.3, Bin tự bật đảo cực 1-dot, dịch nhẹ giao diện mỗi phút và tự tắt màn hình (Sleep-In) sau 15 phút không chạm vào ban đêm (22h–6h).
 
 ## 5. Nạp bản tiếp theo qua Wi-Fi và GitHub
 
