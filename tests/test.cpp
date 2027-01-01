@@ -3,8 +3,26 @@
 #include <cassert>
 #include <vector>
 using namespace Bin;
+// Independently model the panel as observed on the 1.0.0 setup page.
+// With MX clear, native X=0 appears on the top edge, and native Y=0 on the left.
+static Point glass(int col,int row,uint8_t madctl){
+  assert((madctl&0xA0)==0 && (madctl&0x08));
+  return {row,(madctl&0x40)?319-col:col};
+}
 int main(){
+  assert(axisMask(255,255)==0);
+  for(bool flipped:{false,true}){
+    for(int row=0;row<480;++row)for(int col=0;col<320;++col){
+      auto src=logical(col,row,flipped);
+      auto old=glass(col,row,0x08),fixed=glass(col,row,displayMadctl);
+      int x=flipped?479-src.x:src.x, y=flipped?319-src.y:src.y;
+      assert(old.x==x && old.y==319-y);
+      assert(fixed.x==x && fixed.y==y);
+    }
+  }
   for(bool flip:{false,true})for(int m=0;m<4;m++){
+    assert(axisMask(255,m^1)==m);
+    assert(axisMask(m,m)==m);
     Point raw[4];
     for(int i=0;i<4;i++){
       Point t=targets[i],p=native(t.x,t.y,flip);
@@ -41,7 +59,7 @@ int main(){
   strcpy(ui.ip,"192.168.100.200");strcpy(ui.pin,"123456");ui.remain=600;
   run(Page::Manage,"manage.ppm");ui.apOpen=true;strcpy(ui.ap,"Bin-9F65");strcpy(ui.password,"TEST123456");
   run(Page::Network,"wifi.ppm");run(Page::Calibrate,nullptr);run(Page::Progress,nullptr);
-  strcpy(ui.digest,"DB9F6A33C454A6555234");strcpy(ui.version,"Bin v1.0.0");run(Page::Confirm,"confirm.ppm");
+  strcpy(ui.digest,"DB9F6A33C454A6555234");strcpy(ui.version,"Bin v" BIN_VERSION);run(Page::Confirm,"confirm.ppm");
   run(Page::Notice,nullptr);run(Page::Install,nullptr);
   puts("UI bounds, 1,228,800 transformed touch points, calibration and OTA header checks passed.");
 }
