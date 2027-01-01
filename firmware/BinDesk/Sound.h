@@ -72,4 +72,40 @@ bool test(){
   }
   delay(90);digitalWrite(1,HIGH);return ok;
 }
+bool playNotes(const float *freqs,int count,int noteMs,int amp){
+  bool wasActive=active;
+  if(!wasActive&&!begin())return false;
+  int16_t block[320]={};
+  int blocksPerNote=max(1,noteMs/10);
+  int samplesPerNote=blocksPerNote*160;
+  digitalWrite(1,LOW);delay(15);
+  bool ok=true;
+  for(int n=0;n<count&&ok;n++){
+    float f=freqs[n];
+    for(int b=0;b<blocksPerNote;b++){
+      for(int j=0;j<160;j++){
+        int u=b*160+j;
+        float env=min(1.f,min(u,samplesPerNote-1-u)/240.f);
+        int16_t v=int16_t(amp*env*sinf(6.2831853f*f*u/16000.f));
+        block[2*j]=block[2*j+1]=v;
+      }
+      size_t written=0;
+      if(i2s_channel_write(stream.txChan(),block,sizeof(block),&written,100)!=ESP_OK||written!=sizeof(block)){ok=false;break;}
+    }
+  }
+  memset(block,0,sizeof(block));
+  for(int i=0;i<4&&ok;i++){size_t w=0;i2s_channel_write(stream.txChan(),block,sizeof(block),&w,50);}
+  delay(60);digitalWrite(1,HIGH);
+  if(!wasActive)stop();
+  return ok;
+}
+// 0 = gentle reminder, 1 = Pomodoro / timer done, 2 = alarm
+bool chime(int kind){
+  static const float remind[]={587.33f,880.0f};
+  static const float done[]={523.25f,659.25f,783.99f};
+  static const float alarm[]={659.25f,783.99f,1046.5f,783.99f};
+  if(kind==0)return playNotes(remind,2,180,3000);
+  if(kind==1)return playNotes(done,3,170,4200);
+  return playNotes(alarm,4,170,5200);
+}
 }

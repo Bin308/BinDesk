@@ -108,6 +108,64 @@ int main(){
   ui.shift=0;
   run(Page::Wash,nullptr);
   for(int s=0;s<15;s++){auto o=shiftOffset(s);assert(abs(o.x)<=4&&abs(o.y)<=3);}
+  // Vietnamese lunar calendar (UTC+7): Tet 2025..2028 and 2025 leap month 6
+  {
+    auto l=Lunar::convert(29,1,2025);assert(l.day==1&&l.month==1&&l.year==2025&&!l.leap);
+    char cc[20];Lunar::canChiYear(l.year,cc,sizeof cc);assert(strcmp(cc,"Ất Tỵ")==0);
+    l=Lunar::convert(25,7,2025);assert(l.day==1&&l.month==6&&l.year==2025&&l.leap);
+    l=Lunar::convert(17,2,2026);assert(l.day==1&&l.month==1&&l.year==2026&&!l.leap);
+    Lunar::canChiYear(l.year,cc,sizeof cc);assert(strcmp(cc,"Bính Ngọ")==0);
+    l=Lunar::convert(6,2,2027);assert(l.day==1&&l.month==1&&l.year==2027&&!l.leap);
+    Lunar::canChiYear(l.year,cc,sizeof cc);assert(strcmp(cc,"Đinh Mùi")==0);
+    l=Lunar::convert(26,1,2028);assert(l.day==1&&l.month==1&&l.year==2028&&!l.leap);
+  }
+  // Desk utilities: night mode, timer, Pomodoro, alarm, reminders, Open-Meteo JSON, care tiles
+  {
+    DeskSettings s;clampSettings(s);
+    assert(isNightHour(22,s)&&isNightHour(0,s)&&isNightHour(5,s)&&!isNightHour(6,s)&&!isNightHour(12,s));
+    s.nightOn=false;assert(!isNightHour(23,s));
+    s.nightOn=true;s.nightStart=1;s.nightEnd=5;
+    assert(isNightHour(2,s)&&!isNightHour(0,s)&&!isNightHour(5,s));
+    TimerState tm;tm.adjust(-240);assert(tm.remainSec==60);
+    tm.toggle();bool rang=false;
+    for(int i=0;i<60;i++)if(tm.tick())rang=true;
+    assert(rang&&tm.ringing&&!tm.running&&tm.remainSec==0);
+    PomoState pm;
+    for(int c=0;c<4;c++){
+      pm.toggle();pm.remainSec=1;assert(pm.tick()&&pm.completed==c+1);
+      assert(pm.phase==(c==3?PomoState::Phase::LongBreak:PomoState::Phase::ShortBreak));
+      pm.toggle();pm.remainSec=1;assert(pm.tick()&&pm.phase==PomoState::Phase::Focus);
+    }
+    AlarmState al;s.alarmOn=true;s.alarmHour=7;s.alarmMin=30;
+    assert(al.check(10,7,30,s)&&al.ringing);
+    assert(!al.check(10,7,30,s));
+    al.snooze();assert(!al.ringing&&al.snoozeSec==300);
+    bool snoozed=false;for(int i=0;i<300;i++)if(al.check(10,7,35,s))snoozed=true;
+    assert(snoozed&&al.ringing);al.stop();assert(!al.ringing);
+    ReminderState rm;s.waterMins=1;s.restMins=2;
+    assert(rm.tick(s,true,false)==RemindKind::None);
+    RemindKind got=RemindKind::None;
+    for(int i=0;i<60;i++)got=rm.tick(s,false,false);
+    assert(got==RemindKind::Water);
+    WeatherData wd;
+    const char *sample=
+      "{\"current_units\":{\"temperature_2m\":\"°C\",\"relative_humidity_2m\":\"%\",\"weather_code\":\"wmo\"},"
+      "\"current\":{\"temperature_2m\":26.6,\"relative_humidity_2m\":74,\"weather_code\":2},"
+      "\"daily_units\":{\"temperature_2m_max\":\"°C\",\"temperature_2m_min\":\"°C\"},"
+      "\"daily\":{\"temperature_2m_max\":[29.4],\"temperature_2m_min\":[21.2]}}";
+    assert(parseOpenMeteo(sample,wd)&&wd.valid&&wd.temp==27&&wd.hi==29&&wd.lo==21&&wd.humidity==74);
+    assert(wd.icon==WeatherIcon::Partly&&strcmp(wd.desc,"Ít mây")==0);
+    assert(!parseOpenMeteo("{\"error\":true}",wd));
+    assert(careTile(20,80)==0&&careTile(300,80)==1&&careTile(20,180)==2&&careTile(300,180)==3);
+    assert(careTile(235,80)==-1&&careTile(20,160)==-1);
+    ui.weather=wd;Lunar::formatShort(Lunar::convert(6,2,2027),ui.lunar,sizeof ui.lunar);
+    run(Page::Weather,"weather.ppm");
+    for(int tab=0;tab<3;tab++){ui.toolTab=tab;run(Page::Tools,tab==0?"tools.ppm":nullptr);}
+    run(Page::Care,"care.ppm");
+    strcpy(ui.alertTitle,"Đến giờ uống nước!");strcpy(ui.alertSub,"Uống một ngụm nước mát nhé");
+    ui.alertIsAlarm=false;run(Page::Alert,nullptr);
+    ui.alertIsAlarm=true;run(Page::Alert,nullptr);
+  }
   const char *names[]={"neutral","happy","sad","surprised","love","yawn","sleepy","sleep"};
   for(int e=0;e<8;e++){
     char file[40];snprintf(file,sizeof file,"face_%s.ppm",names[e]);

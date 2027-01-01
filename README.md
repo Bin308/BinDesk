@@ -1,6 +1,6 @@
-# Bin Desk v1.1.0
+# Bin Desk v1.2.0
 
-Trợ lý để bàn tiếng Việt cho **LCDWIKI ES3C40P**, ESP32-S3 N16R8, màn hình 4 inch ST7796S, cảm ứng FT6336U. Bản v1.1 thêm khuôn mặt biểu cảm (chớp mắt, đảo mắt, cười, buồn, ngạc nhiên, trái tim, ngáp, buồn ngủ, ngủ), phản ứng khi chạm và chuyển trang bằng thao tác vuốt. Trò chuyện AI chưa có. Xem [lộ trình](ROADMAP.md).
+Trợ lý để bàn tiếng Việt cho **LCDWIKI ES3C40P**, ESP32-S3 N16R8, màn hình 4 inch ST7796S, cảm ứng FT6336U. Bản v1.2 bổ sung bộ tiện ích để bàn: lịch âm dương Việt Nam, thời tiết (Open-Meteo), Pomodoro, hẹn giờ, báo thức có chuông, nhắc uống nước & nghỉ mắt và chế độ ban đêm — cùng khuôn mặt biểu cảm và cập nhật OTA trực tiếp từ GitHub. Trò chuyện AI chưa có. Xem [lộ trình](ROADMAP.md).
 
 ![Màn hình mẫu vẽ từ mã firmware với giờ minh họa](BinDesk.png)
 

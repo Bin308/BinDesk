@@ -7,6 +7,7 @@ using Bin::Expr;
 using Portal::Event;
 Bin::Ui ui;
 Bin::Engine mind;
+Bin::ReminderState remind;
 Preferences prefs;
 Point samples[4]{};
 struct WifiProfile {char ssid[33];char pass[64];} saved{};
@@ -14,15 +15,25 @@ struct WifiProfile {char ssid[33];char pass[64];} saved{};
 struct Gesture {bool down=false,consumed=false,moved=false,longDone=false;Point start{},last{};uint64_t at=0;} gest;
 uint64_t ms(){return esp_timer_get_time()/1000ULL;}
 bool paint=true,facePaint=false,dimmed=false,screenOff=false,isTestBoot=false,changing=false,mdns=false,bootHeld=false;
-uint64_t started=0,webEnd=0,autoClose=0,checkAt=0,bootAt=0,clockAt=0,retryAt=0,nextTap=0,nextMic=0,nextTry=0,lastFrame=0,nextGhCheck=0,washEnd=0,nextWash=0;
-int mask=0,hour=-1,washStep=0;
+uint64_t started=0,webEnd=0,autoClose=0,checkAt=0,bootAt=0,clockAt=0,retryAt=0,nextTap=0,nextMic=0,nextTry=0,
+         lastFrame=0,nextGhCheck=0,washEnd=0,nextWash=0,nextWeather=0,nextChime=0,alertEnd=0;
+int mask=0,hour=-1,minute=-1,yday=-1,washStep=0,alertChimeKind=0;
+int activeBrightness(){
+  int base=ui.nightActive?min(ui.brightness,int(ui.desk.nightLight)):ui.brightness;
+  return dimmed?max(4,base/(ui.nightActive?2:5)):base;
+}
+void saveDesk(){
+  Bin::clampSettings(ui.desk);
+  Portal::desk=ui.desk;
+  if(ui.nvs)prefs.putBytes("desk12",&ui.desk,sizeof ui.desk);
+}
 void wakeScreen(){
   if(!screenOff)return;
   screenOff=false;dimmed=false;Panel::sleep(false);paint=true;
 }
 void draw(){
   ui.draw();Panel::show(ui.g.buf,ui.flipped);paint=facePaint=false;lastFrame=ms();
-  if(!screenOff&&ui.page!=Page::Wash)Panel::brightness(dimmed?max(6,ui.brightness/5):ui.brightness);
+  if(!screenOff&&ui.page!=Page::Wash)Panel::brightness(activeBrightness());
 }
 // Only the face changed: send just the columns it occupies.
 void drawFace(){
@@ -40,6 +51,17 @@ void to(Page p){
 void notify(const char *s,const char *more="",int seconds=6,Expr face=Expr::Sad){
   strlcpy(ui.notice,s,sizeof ui.notice);strlcpy(ui.details,more,sizeof ui.details);
   ui.noticeFace=face;to(Page::Notice);autoClose=ms()+1000*seconds;
+}
+void triggerAlert(const char *title,const char *sub,Expr face,int chimeKind,bool isAlarm){
+  wakeScreen();mind.wake(ms());
+  strlcpy(ui.alertTitle,title,sizeof ui.alertTitle);
+  strlcpy(ui.alertSub,sub,sizeof ui.alertSub);
+  ui.alertFace=face;ui.alertIsAlarm=isAlarm;alertChimeKind=chimeKind;
+  to(Page::Alert);draw();
+  Sound::chime(chimeKind);
+  uint64_t now=ms();
+  nextChime=isAlarm?now+5000:0;
+  alertEnd=now+(isAlarm?60000:35000);
 }
 void closeWeb(){
   Portal::stop();ui.web=false;
@@ -87,6 +109,7 @@ void portal(bool setup){
   esp_qrcode_config_t config=ESP_QRCODE_CONFIG_DEFAULT();config.display_func=qrCallback;config.max_qrcode_version=7;
   esp_qrcode_generate(&config,code);
   ui.remain=600;webEnd=ms()+600000;
+  Portal::desk=ui.desk;
   ui.web=Portal::start(ui.pin,ui.apOpen);to(ui.apOpen?Page::Network:Page::Manage);
 }
 void changeRotation(){
@@ -95,7 +118,7 @@ void changeRotation(){
 void startCal(){ui.step=0;to(Page::Calibrate);autoClose=ms()+30000;}
 void cycleLight(){
   ui.brightness=ui.brightness==65?100:ui.brightness==100?20:ui.brightness==20?40:65;
-  if(ui.nvs)prefs.putUChar("light",ui.brightness);wakeScreen();Panel::brightness(ui.brightness);dimmed=false;paint=true;
+  if(ui.nvs)prefs.putUChar("light",ui.brightness);wakeScreen();dimmed=false;Panel::brightness(activeBrightness());paint=true;
 }
 void startWash(){
   washStep=0;washEnd=ms()+20000;nextWash=0;
@@ -132,10 +155,11 @@ void longPress(Point p){
 }
 // dir=+1 moves right in the carousel (finger swiped to the left).
 void swipe(int dir){
-  const Page order[]={Page::Face,Page::Home,Page::Menu};
-  int s=ui.page==Page::Face?0:ui.page==Page::Home?1:ui.page==Page::Menu?2:-1;
-  if(s<0){if(ui.page==Page::Test&&dir<0)to(Page::Menu);return;}
-  s+=dir;if(s>=0&&s<3)to(order[s]);
+  const Page order[]={Page::Face,Page::Home,Page::Weather,Page::Tools,Page::Menu};
+  int s=-1;
+  for(int i=0;i<5;i++)if(ui.page==order[i])s=i;
+  if(s<0){if((ui.page==Page::Test||ui.page==Page::Care)&&dir<0)to(Page::Menu);return;}
+  s+=dir;if(s>=0&&s<5)to(order[s]);
 }
 void tap(int x,int y){
   uint64_t now=ms();
@@ -144,6 +168,76 @@ void tap(int x,int y){
     if(ui.page==Page::Home&&y<56&&x>340)cycleLight();
     else if(onFace({x,y},lx,ly)){mind.tap(now);mind.lookAt(lx,ly,now);}
     else mind.tap(now);
+    return;
+  }
+  if(ui.page==Page::Weather){
+    if(y<60&&x>340){
+      if(!ui.online)notify("Chưa có Wi-Fi","Kết nối Wi-Fi để xem thời tiết",4);
+      else if(Weather::start(ui.desk.lat,ui.desk.lon)){ui.weatherBusy=true;paint=true;}
+    }
+    return;
+  }
+  if(ui.page==Page::Tools){
+    if(y<58){ui.toolTab=x<164?0:x<316?1:2;paint=true;return;}
+    if(ui.toolTab==0){
+      if(y>=225){
+        if(x<192)ui.pomo.toggle();
+        else if(x<336)ui.pomo.nextPhase(false);
+        else ui.pomo.reset();
+        paint=true;
+      }
+    }else if(ui.toolTab==1){
+      if(y>=174&&y<220){
+        ui.timer.adjust(x<138?-300:x<240?-60:x<342?60:300);paint=true;
+      }else if(y>=225){
+        if(x<312)ui.timer.toggle();else ui.timer.reset();
+        paint=true;
+      }
+    }else{
+      if(y>=174&&y<220){
+        if(x<138)ui.desk.alarmHour=(ui.desk.alarmHour+23)%24;
+        else if(x<240)ui.desk.alarmHour=(ui.desk.alarmHour+1)%24;
+        else if(x<342)ui.desk.alarmMin=(ui.desk.alarmMin+55)%60;
+        else ui.desk.alarmMin=(ui.desk.alarmMin+5)%60;
+        saveDesk();paint=true;
+      }else if(y>=225){
+        ui.desk.alarmOn=!ui.desk.alarmOn;
+        if(!ui.desk.alarmOn)ui.alarm.stop();
+        saveDesk();paint=true;
+      }
+    }
+    return;
+  }
+  if(ui.page==Page::Care){
+    if(y<60&&x>350){to(Page::Menu);return;}
+    switch(Bin::careTile(x,y)){
+      case 0: {
+        const uint8_t opts[]={0,30,45,60,90,120};
+        uint8_t next=0;for(int i=0;i<6;i++)if(ui.desk.waterMins<opts[i]){next=opts[i];break;}
+        ui.desk.waterMins=next;remind.waterSec=0;saveDesk();paint=true;break;
+      }
+      case 1: {
+        const uint8_t opts[]={0,30,45,60,90};
+        uint8_t next=0;for(int i=0;i<5;i++)if(ui.desk.restMins<opts[i]){next=opts[i];break;}
+        ui.desk.restMins=next;remind.restSec=0;saveDesk();paint=true;break;
+      }
+      case 2:
+        ui.desk.nightOn=!ui.desk.nightOn;saveDesk();
+        ui.nightActive=Bin::isNightHour(hour,ui.desk);
+        Panel::brightness(activeBrightness());paint=true;break;
+      case 3:
+        ui.desk.nightLight=ui.desk.nightLight<=8?12:ui.desk.nightLight<=12?18:ui.desk.nightLight<=18?25:8;
+        saveDesk();Panel::brightness(activeBrightness());paint=true;break;
+      default: break;
+    }
+    return;
+  }
+  if(ui.page==Page::Alert){
+    if(y>=240){
+      if(ui.alertIsAlarm&&x<235)ui.alarm.snooze();
+      else{ui.alarm.stop();ui.timer.ringing=false;ui.pomo.ringing=false;}
+      nextChime=0;alertEnd=0;home();
+    }
     return;
   }
   if(ui.page==Page::Menu){
@@ -158,10 +252,10 @@ void tap(int x,int y){
           else notify("Đang kiểm tra cập nhật","Thử lại sau vài giây",3);
         }
         break;
-      case 2: openTest();break;
-      case 3: cycleLight();break;
-      case 4: changeRotation();break;
-      case 5: startCal();break;
+      case 2: to(Page::Care);break;
+      case 3: openTest();break;
+      case 4: cycleLight();break;
+      case 5: changeRotation();break;
       default: break;
     }
     return;
@@ -227,6 +321,9 @@ void pollInput(uint64_t now){
   else if(!gest.moved)tap(gest.start.x,gest.start.y);
 }
 void networkEvent(){
+  if(Weather::ready.exchange(false)){ui.weather=Weather::latest;ui.weatherBusy=false;paint=true;}
+  bool wb=Weather::busy.load();
+  if(ui.weatherBusy!=wb){ui.weatherBusy=wb;if(ui.page==Page::Weather)paint=true;}
   if(Github::latestRelease.load()>BIN_RELEASE&&strcmp(ui.latest,Github::latestTag)){
     strlcpy(ui.latest,Github::latestTag,sizeof ui.latest);paint=true;
   }
@@ -261,6 +358,15 @@ void networkEvent(){
     int n=Ota::percent;if(ui.progress!=n){ui.progress=n;paint=true;}return;
   }
   if(ev==Event::Rotate){changeRotation();Portal::action=Event::Idle;return;}
+  if(ev==Event::Desk){
+    bool moved=fabsf(Portal::desk.lat-ui.desk.lat)>0.001f||fabsf(Portal::desk.lon-ui.desk.lon)>0.001f||
+               strcmp(Portal::desk.city,ui.desk.city)!=0;
+    ui.desk=Portal::desk;saveDesk();
+    ui.nightActive=Bin::isNightHour(hour,ui.desk);
+    if(!ui.desk.alarmOn)ui.alarm.stop();
+    if(moved&&ui.online){Weather::start(ui.desk.lat,ui.desk.lon);nextWeather=ms()+30ULL*60*1000;}
+    Portal::action=Event::Idle;paint=true;return;
+  }
   if(ev==Event::Close){home();notify("Đã đóng sau 5 lần sai PIN");return;}
   if(ev==Event::Wifi){
     delay(300);closeWeb();
@@ -301,6 +407,10 @@ void clockTick(uint64_t now){
   time_t cur=time(nullptr);tm local={};localtime_r(&cur,&local);
   bool valid=local.tm_year>=124&&local.tm_year<200;
   hour=valid?local.tm_hour:-1;
+  minute=valid?local.tm_min:-1;
+  yday=valid?local.tm_yday:-1;
+  bool nightNow=Bin::isNightHour(hour,ui.desk);
+  if(ui.nightActive!=nightNow){ui.nightActive=nightNow;paint=true;}
   int nextShift=valid?(local.tm_min%15):int((now/60000)%15);
   if(ui.shift!=nextShift){ui.shift=nextShift;if(lively(ui.page))paint=true;}
   if(valid){
@@ -308,6 +418,8 @@ void clockTick(uint64_t now){
     if(strcmp(b,ui.clock)){
       strlcpy(ui.clock,b,sizeof ui.clock);const char *days[]={"Chủ nhật","Thứ hai","Thứ ba","Thứ tư","Thứ năm","Thứ sáu","Thứ bảy"};
       snprintf(ui.date,sizeof ui.date,"%s, %02d/%02d/%04d",days[local.tm_wday],local.tm_mday,local.tm_mon+1,local.tm_year+1900);
+      auto lun=Bin::Lunar::convert(local.tm_mday,local.tm_mon+1,local.tm_year+1900);
+      Bin::Lunar::formatShort(lun,ui.lunar,sizeof ui.lunar);
       paint=true;
     }
   }
@@ -315,10 +427,40 @@ void clockTick(uint64_t now){
   else if(local.tm_year<124)strlcpy(ui.status,"Đang đồng bộ giờ",sizeof ui.status);
   else if(ui.latest[0])snprintf(ui.status,sizeof ui.status,"Có bản mới %s",ui.latest);
   else strlcpy(ui.status,"Giờ Việt Nam",sizeof ui.status);
-  if(ui.online&&valid&&!ui.web&&!changing&&Portal::action==Event::Idle&&Github::state==Github::State::Idle){
-    if(!nextGhCheck)nextGhCheck=now+15000;
-    else if(now>=nextGhCheck){nextGhCheck=now+6ULL*3600*1000;Github::startCheck();}
+  if(ui.online&&valid&&!ui.web&&!changing&&Portal::action==Event::Idle){
+    if(!Weather::busy){
+      if(!nextWeather)nextWeather=now+8000;
+      else if(now>=nextWeather){nextWeather=now+30ULL*60*1000;Weather::start(ui.desk.lat,ui.desk.lon);}
+    }
+    if(Github::state==Github::State::Idle){
+      if(!nextGhCheck)nextGhCheck=now+15000;
+      else if(now>=nextGhCheck){nextGhCheck=now+6ULL*3600*1000;Github::startCheck();}
+    }
   }
+  bool busyModal=(ui.page==Page::Progress||ui.page==Page::Install||ui.page==Page::Confirm||
+                  ui.page==Page::Calibrate||ui.page==Page::Wash||ui.page==Page::Alert);
+  if(ui.pomo.running&&(ui.page==Page::Home||(ui.page==Page::Tools&&ui.toolTab==0)))paint=true;
+  if(ui.pomo.tick()&&!busyModal){
+    bool toBreak=ui.pomo.phase!=Bin::PomoState::Phase::Focus;
+    triggerAlert(toBreak?"Hết giờ tập trung!":"Hết giờ nghỉ rồi!",
+                 toBreak?"Nghỉ ngơi thư giãn một chút nhé":"Quay lại phiên tập trung nào",
+                 toBreak?Expr::Happy:Expr::Surprised,1,false);
+    busyModal=true;
+  }
+  if(ui.timer.running&&(ui.page==Page::Home||(ui.page==Page::Tools&&ui.toolTab==1)))paint=true;
+  if(ui.timer.tick()&&!busyModal){
+    triggerAlert("Hết giờ hẹn!","Đếm ngược đã hoàn thành",Expr::Surprised,1,false);
+    busyModal=true;
+  }
+  if(ui.alarm.check(yday,hour,minute,ui.desk)&&!busyModal){
+    char at[24];snprintf(at,sizeof at,"Báo thức %02d:%02d",ui.desk.alarmHour,ui.desk.alarmMin);
+    triggerAlert(at,"Chào ngày mới nhé!",Expr::Happy,2,true);
+    busyModal=true;
+  }
+  bool suppressRem=busyModal||(ui.pomo.running&&ui.pomo.phase==Bin::PomoState::Phase::Focus);
+  auto rk=remind.tick(ui.desk,ui.nightActive,suppressRem);
+  if(rk==Bin::RemindKind::Water)triggerAlert("Đến giờ uống nước!","Uống một ngụm nước mát nhé",Expr::Happy,0,false);
+  else if(rk==Bin::RemindKind::Rest)triggerAlert("Nghỉ mắt chút nhé!","Nhìn xa 20 giây và vươn vai nào",Expr::Love,0,false);
   if(ui.web&&Portal::action==Event::Idle){
     if(now>=webEnd){home();return;}
     ui.remain=(webEnd-now+999)/1000;paint=true;
@@ -344,6 +486,9 @@ void begin(){
     if(prefs.getBytesLength("wifi")==sizeof saved)prefs.getBytes("wifi",&saved,sizeof saved);
     saved.ssid[32]=saved.pass[63]=0;
     if(prefs.getBytesLength("pub")==32)prefs.getBytes("pub",Ota::known,32);
+    if(prefs.getBytesLength("desk12")==sizeof ui.desk)prefs.getBytes("desk12",&ui.desk,sizeof ui.desk);
+    Bin::clampSettings(ui.desk);
+    Portal::desk=ui.desk;
   }
   ui.pose.open=0;draw();Panel::brightness(ui.brightness);
   ui.touchOk=Panel::initTouch();WiFi.persistent(false);WiFi.setHostname("bin");
@@ -387,21 +532,24 @@ void tick(){
     else if(now>=nextWash){Panel::washFrame(washStep++);nextWash=now+180;}
     delay(4);return;
   }
+  if(ui.page==Page::Alert){
+    if(alertEnd&&now>=alertEnd){ui.alarm.stop();ui.timer.ringing=false;ui.pomo.ringing=false;nextChime=0;alertEnd=0;home();}
+    else if(nextChime&&now>=nextChime){Sound::chime(alertChimeKind);nextChime=now+5000;}
+  }
   if(lively(ui.page)){
     Bin::Pose p=mind.update(now,hour,ui.online,saved.ssid[0]!=0);
     if(p!=ui.pose&&(paint||now-lastFrame>=30)){ui.pose=p;facePaint=true;}
     // At night, put the LCD into Sleep-In after 15 min idle so the glass rests with zero DC bias.
-    bool night=hour>=22||(hour>=0&&hour<6);
-    bool wantOff=mind.asleep&&night&&(now-mind.lastTouch>15*Bin::Engine::minute);
+    bool wantOff=mind.asleep&&ui.nightActive&&(now-mind.lastTouch>15*Bin::Engine::minute);
     if(wantOff&&!screenOff){screenOff=true;Panel::sleep(true);}
     else if(!wantOff&&screenOff){wakeScreen();}
     // Dim the backlight while Bin sleeps; any touch restores it.
     if(!screenOff&&mind.asleep!=dimmed){
-      dimmed=mind.asleep;Panel::brightness(dimmed?max(6,ui.brightness/5):ui.brightness);
+      dimmed=mind.asleep;Panel::brightness(activeBrightness());
     }
   }else{
     wakeScreen();
-    if(dimmed){dimmed=false;Panel::brightness(ui.brightness);}
+    if(dimmed){dimmed=false;Panel::brightness(activeBrightness());}
   }
   if(ui.page==Page::Test&&now>=nextMic){
     int n=Sound::level();ui.volume=max(n,ui.volume-8);nextMic=now+140;paint=true;

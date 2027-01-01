@@ -5,8 +5,8 @@ Mỗi giai đoạn là một bản firmware chạy độc lập, thử trên bo 
 | Phiên bản | Mục tiêu | Trạng thái |
 |---|---|---|
 | v1.0 | Hoạt động ổn định trên phần cứng | Xong phần mềm (1.0.2), cần thử trên bo |
-| v1.1 | Bin có khuôn mặt và biểu cảm | Đang thử (1.1.0) |
-| v1.2 | Đồng hồ thông minh để bàn | Chưa làm |
+| v1.1 | Bin có khuôn mặt và biểu cảm | Đã hoàn thành (1.1.3) |
+| v1.2 | Đồng hồ thông minh để bàn | Đang thử (1.2.0) |
 | v1.3 | Quản lý và cập nhật từ xa | Một phần đã có từ v1.0 |
 | v2.0 | Trò chuyện AI bằng giọng nói | Chưa làm |
 | v2.1 | Trí nhớ và tính cách | Chưa làm |
@@ -33,12 +33,13 @@ Mỗi giai đoạn là một bản firmware chạy độc lập, thử trên bo 
 - [ ] Thử trên bo: độ mượt, thời gian phản hồi khi chạm, ngưỡng vuốt
 
 ## v1.2: Tiện ích để bàn
-- [ ] Lịch âm dương
-- [ ] Thời tiết (Open-Meteo, không cần khóa API)
-- [ ] Báo thức, hẹn giờ
-- [ ] Pomodoro
-- [ ] Nhắc uống nước và nghỉ ngơi
-- [ ] Chế độ ban đêm (giảm sáng theo giờ)
+- [x] Lịch âm dương Việt Nam (`Lunar.h`, múi giờ UTC+7, có Can Chi và tháng nhuận)
+- [x] Thời tiết (`Weather.h`, Open-Meteo miễn phí, chọn thành phố/tọa độ qua điện thoại)
+- [x] Báo thức (hằng ngày + báo lại 5 phút) và Hẹn giờ đếm ngược có chuông loa ES8311
+- [x] Pomodoro (25p tập trung / 5p nghỉ ngắn / 15p nghỉ dài sau 4 phiên)
+- [x] Nhắc uống nước và nghỉ mắt (tự tắt trong giờ nghỉ đêm và khi đang chạy Pomodoro tập trung)
+- [x] Chế độ ban đêm (tùy chỉnh khung giờ, độ sáng đêm, tự tắt tấm nền sau 15 phút)
+- [ ] Thử trên bo: độ chính xác thời tiết, âm lượng chuông báo thức/nhắc nhở
 
 ## v1.3: Quản lý thiết bị
 - [x] Trang quản lý trên điện thoại hoặc máy tính (PIN, 10 phút)

@@ -32,7 +32,8 @@ Lệnh đọc phải thành công. Với bản 16 MB, kết quả cuối là **1
 
 ## 4. Kiểm tra trên bàn
 
-- Từ v1.1, vuốt ngang để chuyển ba trang: Khuôn mặt ← Trang chính → Cài đặt. Ba chấm ở đáy cho biết đang ở trang nào. Ở Kiểm tra, vuốt sang phải để quay về Cài đặt.
+- Từ v1.2, vuốt ngang để chuyển 5 trang: **Khuôn mặt ← Trang chính → Thời tiết & Âm lịch → Tiện ích (Pomodoro / Hẹn giờ / Báo thức) → Cài đặt**. Năm chấm ở đáy cho biết đang ở trang nào. Ở Kiểm tra hoặc Nhắc nhở, vuốt sang phải để quay về Cài đặt.
+- Trong **Cài đặt → Nhắc nhở**, bạn có thể bật/tắt nhắc uống nước, nhắc nghỉ mắt, chế độ ban đêm và độ sáng đêm. Để chọn thành phố thời tiết hoặc đặt giờ báo thức/giờ đêm chi tiết, mở trang quản lý trên điện thoại qua **Cài đặt → Wi-Fi**.
 - Chạm mặt Bin để Bin cười và nhìn theo ngón tay. Giữ ngón tay trên mặt khoảng 1 giây để vuốt ve, Bin hiện mắt trái tim. Chạm liên tục 4 lần Bin sẽ ngạc nhiên.
 - Khi không ai chạm, Bin tự chớp mắt, đảo mắt và thở nhẹ. Sau 3 phút Bin buồn ngủ và ngáp, sau 20 phút Bin ngủ và giảm đèn nền. Từ 22 giờ đến 6 giờ, Bin buồn ngủ sau 1 phút và ngủ sau 5 phút. Chạm một lần để đánh thức, lần chạm này không kích hoạt nút nào. Khi mất Wi-Fi, thỉnh thoảng Bin sẽ buồn.
 - Chạm độ sáng phía trên bên phải trang chính, hoặc ô Độ sáng trong Cài đặt, để đổi mức. Độ sáng và chiều xoay được lưu.

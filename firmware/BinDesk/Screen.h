@@ -3,11 +3,13 @@
 #include "Canvas.h"
 #include "Geometry.h"
 #include "Face.h"
+#include "Lunar.h"
+#include "DeskTools.h"
 #include <stdio.h>
 #include <string.h>
 namespace Bin {
-enum class Page { Boot,Home,Face,Network,Manage,Test,Calibrate,Progress,Confirm,Notice,Install,Menu,Wash };
-// Swipe carousel: Face <- Home -> Menu. Columns that change when only the face moves.
+enum class Page { Boot,Home,Face,Weather,Tools,Care,Alert,Network,Manage,Test,Calibrate,Progress,Confirm,Notice,Install,Menu,Wash };
+// Swipe carousel: Face(0) <- Home(1) -> Weather(2) -> Tools(3) -> Menu(4).
 struct Span { int left,right; };
 inline Span faceColumns(Page p){return p==Page::Face?Span{72,439}:p==Page::Home?Span{0,235}:Span{0,479};}
 // Minute-by-minute pixel shift to prevent IPS image retention on static clock/UI elements.
@@ -18,7 +20,7 @@ inline Point shiftOffset(int s){
 }
 constexpr Color night=hex(0x0c1025), lavender=hex(0xcecff8), ice=hex(0x82f5d8), pink=hex(0xfc99b7),
                 panel=hex(0x292d4f), lightPanel=hex(0x3c4066),muted=hex(0xa1acd9),deep=hex(0x0f2531),
-                mouthDark=hex(0x1a1e38),glint=hex(0xdffff4),softWhite=hex(0xdde6ff);
+                mouthDark=hex(0x1a1e38),glint=hex(0xdffff4),softWhite=hex(0xdde6ff),sunGold=hex(0xffda6b);
 // Menu tiles: 3 x 2, 144 x 88, columns every 152 px from x=16, rows every 100 px.
 constexpr int menuTop=70;
 inline int menuTile(int x,int y){
@@ -26,15 +28,28 @@ inline int menuTile(int x,int y){
   if(x<16||y<menuTop||c>2||r>1||(x-16)%152>=144||(y-menuTop)%100>=88)return -1;
   return r*3+c;
 }
+// Care cards: 2 x 2, 216 x 84, columns every 232 px from x=16, rows every 98 px from y=70.
+inline int careTile(int x,int y){
+  int c=(x-16)/232,r=(y-70)/98;
+  if(x<16||y<70||c>1||r>1||(x-16)%232>=216||(y-70)%98>=84)return -1;
+  return r*2+c;
+}
 struct Ui {
   Canvas g;
   Page page=Page::Boot;
   char ip[24]="", ap[22]="",password[18]="",pin[12]="",clock[8]="--:--",date[40]="Chưa đặt giờ",
-       status[72]="Chưa kết nối",notice[112]="",details[100]="",digest[24]="",version[24]="",latest[20]="";
-  bool online=false,apOpen=false,web=false,touchOk=false,nvs=false,codec=false,flipped=false,paired=false;
-  int brightness=65, step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0,shift=0;
+       lunar[48]="",status[72]="Chưa kết nối",notice[112]="",details[100]="",digest[24]="",version[24]="",
+       latest[20]="",alertTitle[64]="",alertSub[72]="";
+  bool online=false,apOpen=false,web=false,touchOk=false,nvs=false,codec=false,flipped=false,paired=false,
+       nightActive=false,alertIsAlarm=false,weatherBusy=false;
+  int brightness=65, step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0,shift=0,toolTab=0;
   Pose pose;
-  Expr noticeFace=Expr::Neutral;
+  Expr noticeFace=Expr::Neutral, alertFace=Expr::Happy;
+  DeskSettings desk{};
+  WeatherData weather{};
+  TimerState timer{};
+  PomoState pomo{};
+  AlarmState alarm{};
   Color *cache=nullptr;  // optional second frame buffer holding the last background
   int cached=-1;
   bool qr[49*49]={};
@@ -140,21 +155,52 @@ struct Ui {
     }
   }
   void face(int x,int y,int s,Expr e){Pose p;p.expr=e;face(x,y,s,p);}
-  void dots(int active){
-    for(int i=0;i<3;i++)g.dot(222+18*i,303,i==active?5:4,i==active?ice:lightPanel);
+  void dots(int active,int total=5){
+    int x0=240-(total-1)*9;
+    for(int i=0;i<total;i++)g.dot(x0+18*i,305,i==active?5:4,i==active?ice:lightPanel);
   }
   void title(const char *text){
     txt(20,29,text,font22,white,-1);button(365,8,98,"Về",false,42);
   }
+  void weatherArt(int x,int y,WeatherIcon icon){
+    auto drawSun=[&](int sx,int sy,int r){
+      for(int a=0;a<8;a++){
+        float ang=a*0.785398f;
+        g.line(sx+int((r+4)*cosf(ang)),sy+int((r+4)*sinf(ang)),
+               sx+int((r+10)*cosf(ang)),sy+int((r+10)*sinf(ang)),sunGold,2);
+      }
+      g.dot(sx,sy,r,sunGold);
+    };
+    auto drawCloud=[&](int cx,int cy,Color c){
+      g.dot(cx-16,cy+4,14,c);g.dot(cx,cy-6,18,c);g.dot(cx+18,cy+3,14,c);
+      g.box(cx-24,cy+2,48,16,8,c);
+    };
+    switch(icon){
+      case WeatherIcon::Sun: drawSun(x,y,16);break;
+      case WeatherIcon::Partly: drawSun(x-12,y-12,12);drawCloud(x+4,y+6,softWhite);break;
+      case WeatherIcon::Cloud: drawCloud(x,y,lavender);break;
+      case WeatherIcon::Fog:
+        drawCloud(x,y-8,muted);
+        g.box(x-26,y+14,52,4,2,lavender);g.box(x-18,y+22,40,4,2,muted);break;
+      case WeatherIcon::Rain:
+        drawCloud(x,y-10,lavender);
+        for(int i=-1;i<=1;i++)g.line(x+i*14,y+12,x+i*14-5,y+24,ice,2);break;
+      case WeatherIcon::Storm:
+        drawCloud(x,y-12,muted);
+        g.line(x+2,y+8,x-8,y+19,sunGold,2);g.line(x-8,y+19,x+4,y+19,sunGold,2);
+        g.line(x+4,y+19,x-5,y+30,sunGold,2);break;
+    }
+  }
   void brand(Point off={0,0}){
     int ox=off.x/2,oy=off.y/2;
-    g.dot(23+ox,28+oy,5,ice);txt(36+ox,28+oy,"Bin",font22,softWhite,-1);g.rect(79+ox,19+oy,1,18,lightPanel);
-    txt(94+ox,29+oy,online?"Đã kết nối":"Ngoại tuyến",font15,online?ice:lavender,-1);
+    g.dot(23+ox,28+oy,5,nightActive?lavender:ice);txt(36+ox,28+oy,"Bin",font22,softWhite,-1);g.rect(79+ox,19+oy,1,18,lightPanel);
+    const char *st=nightActive?"Chế độ đêm":online?"Đã kết nối":"Ngoại tuyến";
+    txt(94+ox,29+oy,st,font15,nightActive?lavender:online?ice:muted,-1);
     char b[32];snprintf(b,sizeof b,"Sáng %d%%",brightness);
     g.box(353+ox,9+oy,111,39,15,panel);txt(408+ox,29+oy,b,font15,softWhite);
   }
   void draw(){
-    background(page==Page::Home||page==Page::Face||page==Page::Boot||page==Page::Menu);
+    background(page==Page::Home||page==Page::Face||page==Page::Boot||page==Page::Menu||page==Page::Weather||page==Page::Tools);
     char b[92];
     switch(page){
       case Page::Boot:
@@ -162,30 +208,131 @@ struct Ui {
       case Page::Home: {
         Point off=shiftOffset(shift);
         brand(off);face(112+off.x,158+off.y,1,pose);
-        txt(338+off.x,112+off.y,clock,font56,softWhite);txt(338+off.x,160+off.y,date,font18,lavender);
-        txt(338+off.x,189+off.y,touchOk?status:"Lỗi cảm ứng",font15,touchOk?ice:pink);
-        txt(240+off.x,274+off.y,"Vuốt ngang để xem khuôn mặt và cài đặt",font15,muted);dots(1);
+        txt(338+off.x,98+off.y,clock,font56,softWhite);
+        txt(338+off.x,145+off.y,date,font18,lavender);
+        if(lunar[0])txt(338+off.x,171+off.y,lunar,font15,ice);
+        if(!touchOk)txt(338+off.x,197+off.y,"Lỗi cảm ứng",font15,pink);
+        else if(latest[0]){snprintf(b,sizeof b,"Có bản mới %s",latest);txt(338+off.x,197+off.y,b,font15,pink);}
+        else if(weather.valid){
+          snprintf(b,sizeof b,"%s · %d C · %s",desk.city,weather.temp,weather.desc);
+          txt(338+off.x,197+off.y,b,font15,softWhite);
+        }else txt(338+off.x,197+off.y,status,font15,muted);
+        if(pomo.running){
+          char mm[10];formatMmSs(pomo.remainSec,mm,sizeof mm);
+          snprintf(b,sizeof b,"%s · %s",pomo.label(),mm);
+          txt(240+off.x,272+off.y,b,font15,ice);
+        }else if(timer.running){
+          char mm[10];formatMmSs(timer.remainSec,mm,sizeof mm);
+          snprintf(b,sizeof b,"Hẹn giờ · %s",mm);
+          txt(240+off.x,272+off.y,b,font15,ice);
+        }else if(desk.alarmOn){
+          snprintf(b,sizeof b,"Báo thức %02d:%02d  ·  Vuốt ngang để mở tiện ích",desk.alarmHour,desk.alarmMin);
+          txt(240+off.x,272+off.y,b,font15,muted);
+        }else{
+          txt(240+off.x,272+off.y,"Vuốt ngang: Mặt · Thời tiết · Tiện ích · Cài đặt",font15,muted);
+        }
+        dots(1);
         break;
       }
       case Page::Face: {
         Point off=shiftOffset(shift);
-        face(240+off.x,138+off.y,2,pose);txt(240+off.x,262+off.y,clock,font36,softWhite);dots(0);
+        face(240+off.x,138+off.y,2,pose);txt(240+off.x,260+off.y,clock,font36,softWhite);dots(0);
         break;
       }
+      case Page::Weather: {
+        txt(20,29,desk.city,font22,white,-1);
+        button(350,8,114,weatherBusy?"Đang tải":"Làm mới",false,42);
+        g.box(16,62,448,136,18,panel);
+        if(weather.valid){
+          weatherArt(86,128,weather.icon);
+          snprintf(b,sizeof b,"%d",weather.temp);
+          int tw=textWidth(b,font56);
+          txt(196,128,b,font56,softWhite,0);
+          int dx=196+tw/2+9,dy=104;
+          g.dot(dx,dy,5,ice);g.dot(dx,dy,2,panel);
+          txt(dx+8,112,"C",font22,ice,-1);
+          txt(272,96,weather.desc,font22,white,-1);
+          snprintf(b,sizeof b,"Thấp %d / Cao %d C",weather.lo,weather.hi);txt(272,132,b,font15,lavender,-1);
+          snprintf(b,sizeof b,"Độ ẩm  %d%%",weather.humidity);txt(272,160,b,font15,ice,-1);
+        }else{
+          txt(240,118,weatherBusy?"Đang tải thời tiết...":"Chưa có dữ liệu thời tiết",font22,lavender);
+          txt(240,154,online?"Chạm Làm mới để thử lại":"Kết nối Wi-Fi để xem thời tiết",font15,muted);
+        }
+        g.box(16,210,448,74,18,panel);
+        txt(240,234,date,font18,softWhite);
+        txt(240,262,lunar[0]?lunar:"Đang đồng bộ lịch âm dương",font18,ice);
+        dots(2);break;
+      }
+      case Page::Tools: {
+        const char *tabs[]={"Pomodoro","Hẹn giờ","Báo thức"};
+        for(int i=0;i<3;i++)button(16+i*152,10,144,tabs[i],toolTab==i,42);
+        if(toolTab==0){
+          snprintf(b,sizeof b,"%s  ·  Đã xong %d phiên",pomo.label(),pomo.completed);
+          txt(240,84,b,font18,lavender);
+          formatMmSs(pomo.remainSec,b,sizeof b);
+          txt(240,146,b,font56,pomo.phase==PomoState::Phase::Focus?softWhite:ice);
+          txt(240,196,pomo.running?"Đang chạy":"25p tập trung · 5p nghỉ ngắn · 15p nghỉ dài",font15,muted);
+          button(16,232,172,pomo.running?"Tạm dừng":"Bắt đầu",true,50);
+          button(198,232,134,"Đổi phiên",false,50);
+          button(342,232,122,"Đặt lại",false,50);
+        }else if(toolTab==1){
+          txt(240,80,timer.running?"Đang đếm ngược":"Đặt thời gian hẹn giờ",font18,lavender);
+          formatMmSs(timer.remainSec,b,sizeof b);
+          txt(240,136,b,font56,softWhite);
+          const char *adj[]={"-5p","-1p","+1p","+5p"};
+          for(int i=0;i<4;i++)button(40+i*102,178,94,adj[i],false,38);
+          button(16,232,290,timer.running?"Tạm dừng":"Bắt đầu",true,50);
+          button(318,232,146,"Đặt lại",false,50);
+        }else{
+          const char *st=alarm.snoozeSec>0?"Đang báo lại sau ít phút":desk.alarmOn?"Báo thức hằng ngày đang bật":"Báo thức đang tắt";
+          txt(240,80,st,font18,desk.alarmOn?ice:lavender);
+          snprintf(b,sizeof b,"%02d:%02d",desk.alarmHour,desk.alarmMin);
+          txt(240,136,b,font56,desk.alarmOn?softWhite:muted);
+          const char *adj[]={"Giờ -","Giờ +","Phút -","Phút +"};
+          for(int i=0;i<4;i++)button(40+i*102,178,94,adj[i],false,38);
+          button(16,232,448,desk.alarmOn?"Tắt báo thức":"Bật báo thức",!desk.alarmOn,50);
+        }
+        dots(3);break;
+      }
+      case Page::Care: {
+        title("Nhắc nhở & Ban đêm");
+        char wSub[24],rSub[24],nSub[24],lSub[16];
+        if(desk.waterMins)snprintf(wSub,sizeof wSub,"Mỗi %d phút",desk.waterMins);else snprintf(wSub,sizeof wSub,"Đang tắt");
+        if(desk.restMins)snprintf(rSub,sizeof rSub,"Mỗi %d phút",desk.restMins);else snprintf(rSub,sizeof rSub,"Đang tắt");
+        if(desk.nightOn)snprintf(nSub,sizeof nSub,"%02d:00 - %02d:00",desk.nightStart,desk.nightEnd);else snprintf(nSub,sizeof nSub,"Đang tắt");
+        snprintf(lSub,sizeof lSub,"%d%%",desk.nightLight);
+        const char *titles[]={"Uống nước","Nghỉ mắt","Chế độ đêm","Sáng ban đêm"};
+        const char *subs[]={wSub,rSub,nSub,lSub};
+        bool on[]={desk.waterMins>0,desk.restMins>0,desk.nightOn,desk.nightOn};
+        for(int i=0;i<4;i++){
+          int x=16+(i%2)*232,y=70+(i/2)*98;
+          g.box(x,y,216,84,16,panel);g.dot(x+22,y+28,5,on[i]?ice:muted);
+          txt(x+36,y+28,titles[i],font18,white,-1);txt(x+18,y+60,subs[i],font18,on[i]?lavender:muted,-1);
+        }
+        txt(240,282,"Chạm từng ô để đổi · Chỉnh chi tiết trên điện thoại",font15,muted);
+        break;
+      }
+      case Page::Alert:
+        face(240,92,1,alertFace);
+        txt(240,166,alertTitle,font22,white);
+        txt(240,202,alertSub,font18,ice);
+        if(alertIsAlarm){button(16,249,212,"Báo lại 5p");button(242,249,222,"Tắt",true);}
+        else button(100,249,280,"Đã hiểu",true);
+        break;
       case Page::Menu: {
         title("Cài đặt");
-        const char *names[]={"Wi-Fi","Cập nhật","Kiểm tra","Độ sáng","Xoay 180","Cảm ứng"};
+        const char *names[]={"Wi-Fi","Cập nhật","Nhắc nhở","Kiểm tra","Độ sáng","Xoay 180"};
         char light[16],updSub[28];snprintf(light,sizeof light,"%d%%",brightness);
         if(latest[0])snprintf(updSub,sizeof updSub,"Có %s",latest);
         else snprintf(updSub,sizeof updSub,"%s",online?"Từ GitHub":"Cần Wi-Fi");
-        const char *subs[]={online?"Đã kết nối":"Chưa kết nối",updSub,"Loa và micro",light,
-                            flipped?"Đã xoay":"Mặc định","Căn 4 góc"};
+        const char *subs[]={online?"Đã kết nối":"Chưa kết nối",updSub,"Nước · Nghỉ · Đêm",
+                            "Loa · Mic · Xả ảnh",light,flipped?"Đã xoay":"Mặc định"};
         for(int i=0;i<6;i++){
           int x=16+(i%3)*152,y=menuTop+(i/3)*100;
           g.box(x,y,144,88,16,panel);g.dot(x+22,y+27,5,(i==0&&!online)||(i==1&&latest[0])?pink:ice);
           txt(x+36,y+27,names[i],font18,white,-1);txt(x+16,y+62,subs[i],font15,lavender,-1);
         }
-        dots(2);break;
+        dots(4);break;
       }
       case Page::Network: case Page::Manage: {
         title(apOpen?"Kết nối với Bin":"Quản lý Bin");

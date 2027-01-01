@@ -5,13 +5,15 @@
 #include <esp_wifi.h>
 #include "Web.h"
 #include "Github.h"
+#include "DeskTools.h"
 namespace Portal {
-enum class Event { Idle, Busy, Wifi, Rotate, Staged, Failed, Close };
+enum class Event { Idle, Busy, Wifi, Rotate, Desk, Staged, Failed, Close };
 std::atomic<Event> action{Event::Idle};
 std::atomic<bool> accepting{false};
 httpd_handle_t server=nullptr;
 bool direct=false;
 char pin[12]{},ssid[33]{},password[64]{},error[96]{};
+Bin::DeskSettings desk{};
 int failures=0;
 esp_err_t reply(httpd_req_t* r,const char *msg,const char *status="200 OK",bool html=false){
   httpd_resp_set_status(r,status);
@@ -82,6 +84,15 @@ esp_err_t handle(httpd_req_t *r){
   if(!accepting)return ESP_FAIL;
   if(r->method==HTTP_GET){
     if(!strcmp(r->uri,"/mode"))return reply(r,direct?"ap":"lan");
+    if(!strcmp(r->uri,"/desk")){
+      char out[192];
+      snprintf(out,sizeof out,"DESK\t%s\t%.4f\t%.4f\t%d\t%u\t%u\t%u\t%u\t%d\t%u\t%u\t%u",
+        desk.city,double(desk.lat),double(desk.lon),int(desk.alarmOn),
+        unsigned(desk.alarmHour),unsigned(desk.alarmMin),
+        unsigned(desk.waterMins),unsigned(desk.restMins),
+        int(desk.nightOn),unsigned(desk.nightStart),unsigned(desk.nightEnd),unsigned(desk.nightLight));
+      return reply(r,out);
+    }
     return reply(r,PORTAL,"200 OK",true);
   }
   char code[10]{};
@@ -111,6 +122,34 @@ esp_err_t handle(httpd_req_t *r){
     timeval tv={t,0};settimeofday(&tv,nullptr);return reply(r,"Đã đồng bộ giờ.");
   }
   if(!strcmp(r->uri,"/rotate")){action=Event::Rotate;return reply(r,"Đã yêu cầu xoay màn hình.");}
+  if(!strcmp(r->uri,"/desk")){
+    char *fields[12]{};
+    char *p=data;int nf=0;
+    while(nf<12){
+      fields[nf++]=p;
+      char *t=strchr(p,'\t');
+      if(!t)break;
+      *t=0;p=t+1;
+    }
+    if(nf!=12||!fields[0][0]||strlen(fields[0])>=sizeof(desk.city))
+      return reply(r,"Cài đặt tiện ích không hợp lệ","400 Bad Request");
+    Bin::DeskSettings next=desk;
+    strlcpy(next.city,fields[0],sizeof next.city);
+    next.lat=strtof(fields[1],nullptr);
+    next.lon=strtof(fields[2],nullptr);
+    next.alarmOn=atoi(fields[3])!=0;
+    next.alarmHour=uint8_t(atoi(fields[4]));
+    next.alarmMin=uint8_t(atoi(fields[5]));
+    next.waterMins=uint8_t(atoi(fields[6]));
+    next.restMins=uint8_t(atoi(fields[7]));
+    next.nightOn=atoi(fields[8])!=0;
+    next.nightStart=uint8_t(atoi(fields[9]));
+    next.nightEnd=uint8_t(atoi(fields[10]));
+    next.nightLight=uint8_t(atoi(fields[11]));
+    Bin::clampSettings(next);
+    desk=next;action=Event::Desk;
+    return reply(r,"Đã lưu cài đặt tiện ích.");
+  }
   if(upload||(!direct&&!strcmp(r->uri,"/check"))){
     Event expected=Event::Idle;
     if(!accepting||!action.compare_exchange_strong(expected,Event::Busy))return ESP_FAIL;
