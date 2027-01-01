@@ -3,6 +3,7 @@
 #include <Wire.h>
 #include <SPI.h>
 #include <initializer_list>
+#include "Geometry.h"
 
 // LCDWIKI ES3C40P only. The LCD shares EN with the S3.
 // https://www.lcdwiki.com/4.0inch_ESP32-S3_Display
@@ -43,7 +44,7 @@ void initDisplay() {
   // ST7796S, tuned for this IPS glass. Register values from LCDWIKI ST7796_Init.txt.
   startWrite();
   command(0xF0,{0xC3}); command(0xF0,{0x96});
-  command(0x36,{0x48}); command(0x3A,{0x05});
+  command(0x36,{Bin::displayMadctl}); command(0x3A,{0x05});
   command(0xB0,{0x80}); command(0xB6,{0,2}); command(0xB5,{2,3,0,4});
   command(0xB1,{0x80,0x10}); command(0xB4,{0}); command(0xB7,{0xC6});
   command(0xC5,{0x1C}); command(0xE4,{0x31});
@@ -52,7 +53,7 @@ void initDisplay() {
   command(0xE1,{240,9,19,12,13,39,59,68,77,11,23,23,29,33});
   command(0x21); command(0xF0,{0x3C}); command(0xF0,{0x69});
   command(0x13); command(0x11); finishWrite(); delay(150);
-  startWrite(); command(0x36,{0x08}); command(0x29); finishWrite();
+  startWrite(); command(0x36,{Bin::displayMadctl}); command(0x29); finishWrite();
   delay(25);
 }
 bool initTouch() {
@@ -75,7 +76,6 @@ int sample(int &x,int &y) {
   return (x<WIDTH && y<HEIGHT) ? 1 : -1;
 }
 }
-#include "Geometry.h"
 namespace Panel {
 // Stream the rotated RGB565 buffer in 8-line native stripes. This keeps the
 // controller's vendor portrait preset and avoids depending on MV scan direction.

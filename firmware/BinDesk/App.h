@@ -87,7 +87,7 @@ void tap(int rx,int ry){
     samples[ui.step++]={rx,ry};
     if(ui.step==4){
       int m=Bin::detect(samples,ui.flipped);
-      if(m>=0){mask=m;if(ui.nvs)prefs.putUChar("axes",mask);notify("Đã căn cảm ứng","Cả 4 điểm đều khớp");}
+      if(m>=0){mask=m;if(ui.nvs)prefs.putUChar("axes101",mask);notify("Đã căn cảm ứng","Cả 4 điểm đều khớp");}
       else notify("Chưa khớp bốn điểm","Giữ BOOT 3 giây để thử lại");
     }
     paint=true;return;
@@ -213,7 +213,8 @@ void begin(){
   }
   ui.nvs=prefs.begin("bin-desk",false);
   if(ui.nvs){
-    ui.flipped=prefs.getBool("flip",false);ui.brightness=Bin::clampInt(prefs.getUChar("light",65),10,100);mask=prefs.getUChar("axes",0)&3;
+    ui.flipped=prefs.getBool("flip",false);ui.brightness=Bin::clampInt(prefs.getUChar("light",65),10,100);
+    mask=Bin::axisMask(prefs.getUChar("axes101",255),prefs.getUChar("axes",255));
     if(prefs.getBytesLength("wifi")==sizeof saved)prefs.getBytes("wifi",&saved,sizeof saved);
     saved.ssid[32]=saved.pass[63]=0;
     if(prefs.getBytesLength("pub")==32)prefs.getBytes("pub",Ota::known,32);

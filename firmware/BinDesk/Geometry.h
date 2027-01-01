@@ -1,6 +1,14 @@
 #pragma once
 #include <stdint.h>
 namespace Bin {
+// This panel's native column axis points down in the landscape enclosure.
+// MX reverses native columns, i.e. landscape Y. Keep BGR and portrait addressing.
+constexpr uint8_t displayMadctl = 0x40 | 0x08;
+// Only saved four-point calibrations use the mirrored 1.0.0 coordinate system.
+// Keep the old key intact in case the bootloader rolls back.
+constexpr int axisMask(uint8_t current, uint8_t legacy){
+  return current<4?current:(legacy<4?(legacy^1):0);
+}
 // Logical landscape. Native glass remains 320 x 480, top of portrait at left.
 struct Point { int x,y; };
 inline Point native(int x,int y,bool flip){return flip?Point{y,479-x}:Point{319-y,x};}
