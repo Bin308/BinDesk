@@ -1,0 +1,17 @@
+/build/
+/dist/
+*.bin
+*.ppm
+*.elf
+*.map
+*.zip
+*.log
+__pycache__/
+.venv/
+.vscode/
+.idea/
+.DS_Store
+.env*
+*.key
+*.pem
+secrets.h
