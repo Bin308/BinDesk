@@ -1,0 +1,75 @@
+#pragma once
+#include <ESP_I2S.h>
+#include <Wire.h>
+namespace Sound {
+// Schematic U5. I2S_DO is the ES8311 ADC output (ESP RX), I2S_DI its DAC input.
+I2SClass stream;
+uint8_t addr=0;
+bool active=false;
+bool writeReg(uint8_t r, uint8_t v){
+  Wire.beginTransmission(addr); Wire.write(r); Wire.write(v);
+  return Wire.endTransmission()==0;
+}
+int readReg(uint8_t r){
+  Wire.beginTransmission(addr);Wire.write(r);
+  if(Wire.endTransmission(false)||Wire.requestFrom(addr,size_t(1))!=1)return -1;
+  return Wire.read();
+}
+void stop(){
+  digitalWrite(1,HIGH);
+  if(active){writeReg(0x31,0x60);writeReg(0x0d,0xfc);writeReg(0x00,0x1f);stream.end();}
+  active=false;
+}
+bool begin(){
+  if(active)return true;
+  digitalWrite(1,HIGH);
+  for(int a:{0x18,0x19}){
+    addr=a;
+    if(readReg(0xfd)==0x83 && readReg(0xfe)==0x11)break;
+    addr=0;
+  }
+  if(!addr)return false;
+  stream.setPins(5,7,8,6,4);
+  active=stream.begin(I2S_MODE_STD,16000,I2S_DATA_BIT_WIDTH_16BIT,I2S_SLOT_MODE_STEREO);
+  if(!active)return false;
+  // MCLK=256fs, slave, Philips I2S 16-bit, analog microphone, DAC initially muted by GPIO1.
+  const uint8_t regs[][2]={
+   {0x00,0x1f},{0x00,0x00},{0x00,0x80},{0x01,0x3f},{0x02,0},{0x03,0x10},{0x04,0x10},
+   {0x05,0},{0x06,3},{0x07,0},{0x08,0xff},{0x09,0x0c},{0x0a,0x0c},
+   {0x0b,0},{0x0c,0},{0x0d,0x01},{0x0e,0x02},{0x12,0x00},{0x13,0x10},{0x14,0x1a},
+   {0x15,0x40},{0x16,0x24},{0x17,0xbf},{0x1c,0x6a},{0x31,0x00},{0x32,0xaf},
+   {0x37,0x08},{0x44,0x58}
+  };
+  for(auto& pair:regs){
+    if(!writeReg(pair[0],pair[1])){stop();return false;}
+    if(pair[0]==0 || pair[0]==13)delay(12);
+  }
+  return true;
+}
+int level(){
+  if(!active)return 0;
+  int16_t data[480];size_t n=0;int largest=0;
+  for(int i=0;i<6;i++){
+    if(i2s_channel_read(stream.rxChan(),data,sizeof(data),&n,0)!=ESP_OK||n<4)break;
+    for(size_t j=0;j<n/2;j++)largest=max(largest,abs((int)data[j]));
+  }
+  return min(100,int(24*log10f(1+largest)));
+}
+bool test(){
+  if(!active)return false;
+  int16_t block[320]={};
+  digitalWrite(1,LOW);delay(15);
+  bool ok=true;
+  for(int i=0;i<40;i++){
+    for(int j=0;j<160;j++){
+      int u=(i%18)*160+j;
+      float env=i>=36?0:min(1.f,min(u,2879-u)/300.f);
+      int16_t v=int16_t(4300*env*sinf(6.2831853f*(i<18?523.25f:659.25f)*u/16000));
+      block[2*j]=block[2*j+1]=v;
+    }
+    size_t written=0;
+    if(i2s_channel_write(stream.txChan(),block,sizeof(block),&written,100)!=ESP_OK||written!=sizeof(block)){ok=false;break;}
+  }
+  delay(90);digitalWrite(1,HIGH);return ok;
+}
+}

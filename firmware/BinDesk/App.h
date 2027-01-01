@@ -1,0 +1,266 @@
+#pragma once
+#include <esp_psram.h>
+namespace Desk {
+using Bin::Page;
+using Bin::Point;
+using Portal::Event;
+Bin::Ui ui;
+Preferences prefs;
+Point samples[4]{};
+struct WifiProfile {char ssid[33];char pass[64];} saved{};
+uint64_t ms(){return esp_timer_get_time()/1000ULL;}
+bool held=false,paint=true,isTestBoot=false,changing=false,mdns=false,bootHeld=false;
+uint64_t started=0,webEnd=0,autoClose=0,checkAt=0,bootAt=0,clockAt=0,retryAt=0,nextTap=0,nextMic=0,nextTry=0,grin=0,nextBlink=0,blinkEnd=0;
+int mask=0;
+void draw(){
+  ui.draw();Panel::show(ui.g.buf,ui.flipped);paint=false;
+}
+void to(Page p){
+  if(ui.page==Page::Test&&p!=Page::Test)Sound::stop();
+  ui.page=p;paint=true;autoClose=0;
+}
+void notify(const char *s,const char *more="",int seconds=6){
+  strlcpy(ui.notice,s,sizeof ui.notice);strlcpy(ui.details,more,sizeof ui.details);
+  to(Page::Notice);autoClose=ms()+1000*seconds;
+}
+void closeWeb(){
+  Portal::stop();ui.web=false;
+  if(mdns){MDNS.end();mdns=false;}
+  if(ui.apOpen){WiFi.softAPdisconnect(true);ui.apOpen=false;}
+  ui.qrSize=0;ui.password[0]=0;ui.pin[0]=0;webEnd=0;
+}
+void connect(const char *name,const char *pass){
+  if(!name[0])return;
+  WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);
+  WiFi.begin(name,pass[0]?pass:nullptr);nextTry=ms()+30000;
+}
+void home(){
+  bool ap=ui.apOpen;
+  if(ui.web||ap)closeWeb();
+  if(ap&&saved.ssid[0])connect(saved.ssid,saved.pass);
+  to(Page::Home);
+}
+void qrCallback(esp_qrcode_handle_t handle){
+  int dim=esp_qrcode_get_size(handle);if(dim>49)return;ui.qrSize=dim;
+  for(int y=0;y<dim;y++)for(int x=0;x<dim;x++)ui.qr[y*dim+x]=esp_qrcode_get_module(handle,x,y);
+}
+void portal(bool setup){
+  closeWeb();char code[120];
+  if(setup||!WiFi.isConnected()){
+    WiFi.disconnect(false,false);WiFi.mode(WIFI_AP);
+    snprintf(ui.ap,sizeof ui.ap,"Bin-%04X",unsigned(ESP.getEfuseMac()>>32)&65535);
+    const char *letters="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    for(int i=0;i<10;i++)ui.password[i]=letters[esp_random()%32];
+    ui.password[10]=0;
+    ui.apOpen=WiFi.softAP(ui.ap,ui.password,1,0,1);
+    if(!ui.apOpen){WiFi.mode(WIFI_OFF);connect(saved.ssid,saved.pass);notify("Lỗi mở Wi-Fi","Thử lại sau vài giây");return;}
+    strlcpy(ui.ip,WiFi.softAPIP().toString().c_str(),sizeof ui.ip);
+    snprintf(code,sizeof code,"WIFI:T:WPA;S:%s;P:%s;;",ui.ap,ui.password);
+  }else{
+    mdns=MDNS.begin("bin");
+    if(mdns)MDNS.addService("http","tcp",80);
+    strlcpy(ui.ip,WiFi.localIP().toString().c_str(),sizeof ui.ip);snprintf(code,sizeof code,"http://%s/",ui.ip);
+  }
+  snprintf(ui.pin,sizeof ui.pin,"%06u",unsigned(esp_random()%1000000));
+  esp_qrcode_config_t config=ESP_QRCODE_CONFIG_DEFAULT();config.display_func=qrCallback;config.max_qrcode_version=7;
+  esp_qrcode_generate(&config,code);
+  ui.remain=600;webEnd=ms()+600000;
+  ui.web=Portal::start(ui.pin,ui.apOpen);to(ui.apOpen?Page::Network:Page::Manage);
+}
+void changeRotation(){
+  ui.flipped=!ui.flipped;if(ui.nvs)prefs.putBool("flip",ui.flipped);paint=true;
+}
+void startCal(){ui.step=0;to(Page::Calibrate);autoClose=ms()+30000;}
+void accept(){
+  if(!Ota::target||!ui.nvs){notify("Không thể lưu cập nhật");return;}
+  if(prefs.putBytes("nextKey",Ota::keyId,32)!=32||esp_ota_set_boot_partition(Ota::target)!=ESP_OK){
+    prefs.remove("nextKey");notify("Không thể chuyển bản");return;
+  }
+  strlcpy(ui.notice,"Đã ghi bản cập nhật",sizeof ui.notice);
+  strlcpy(ui.details,"Bin đang khởi động lại",sizeof ui.details);
+  to(Page::Install);draw();delay(1050);ESP.restart();
+}
+void tap(int rx,int ry){
+  Point p=Bin::touch(rx,ry,ui.flipped,mask);
+  int x=p.x,y=p.y;
+  if(ui.page==Page::Calibrate){
+    samples[ui.step++]={rx,ry};
+    if(ui.step==4){
+      int m=Bin::detect(samples,ui.flipped);
+      if(m>=0){mask=m;if(ui.nvs)prefs.putUChar("axes",mask);notify("Đã căn cảm ứng","Cả 4 điểm đều khớp");}
+      else notify("Chưa khớp bốn điểm","Giữ BOOT 3 giây để thử lại");
+    }
+    paint=true;return;
+  }
+  if(ui.page==Page::Home){
+    if(y<56&&x>340){
+      ui.brightness=ui.brightness==65?100:ui.brightness==100?20:ui.brightness==20?40:65;
+      if(ui.nvs)prefs.putUChar("light",ui.brightness);Panel::brightness(ui.brightness);paint=true;
+    }else if(y>236){
+      if(x<163)portal(false);
+      else if(x<318){to(Page::Test);ui.codec=Sound::begin();ui.volume=0;}
+      else portal(false);
+    }else if(y>=52&&x<224){to(Page::Face);grin=ms()+950;}
+    else{grin=ms()+1100;paint=true;}
+    return;
+  }
+  if(ui.page==Page::Face){home();grin=ms()+850;return;}
+  if(ui.page==Page::Notice){if(y>225)home();return;}
+  if(ui.page==Page::Confirm&&y>=248&&y<306){
+    if(x>=242&&x<464)accept();
+    else if(x>=16&&x<228){Ota::target=nullptr;home();}
+    return;
+  }
+  if(ui.page==Page::Network||ui.page==Page::Manage||ui.page==Page::Test){
+    if(y<60&&x>350){home();return;}
+    if(y<235)return;
+    if(ui.page==Page::Test){
+      if(x<163){if(!Sound::test())notify("Không phát được âm","Kiểm tra ES8311 và loa");}
+      else if(x<318)startCal();
+      else changeRotation();
+    }else if(!ui.web||(!ui.apOpen&&x<235))portal(true);
+    else home();
+  }
+}
+void pollInput(uint64_t now){
+  if(ui.page==Page::Progress||ui.page==Page::Install)return;
+  bool down=digitalRead(0)==LOW;
+  if(!down&&bootAt){
+    if(!bootHeld&&now-bootAt>40&&ui.page!=Page::Confirm&&ui.page!=Page::Calibrate)changeRotation();
+    bootAt=0;bootHeld=false;
+  }
+  if(down&&!bootAt)bootAt=now;
+  if(down&&!bootHeld&&now-bootAt>=2600&&ui.page!=Page::Confirm){
+    bootHeld=true;home();startCal();
+  }
+  if(now<nextTap||!ui.touchOk)return;
+  nextTap=now+14;int rx,ry;
+  int pressed=Panel::sample(rx,ry);
+  if(!pressed){held=false;return;}
+  if(pressed==1&&!held){held=true;tap(rx,ry);}
+}
+void networkEvent(){
+  Event ev=Portal::action.load();
+  if(ev==Event::Idle)return;
+  if(ev==Event::Busy){
+    if(ui.page!=Page::Progress){to(Page::Progress);strlcpy(ui.notice,"Đang kiểm tra gói OTA",sizeof ui.notice);}
+    int n=Ota::percent;if(ui.progress!=n){ui.progress=n;paint=true;}return;
+  }
+  if(ev==Event::Rotate){changeRotation();Portal::action=Event::Idle;return;}
+  if(ev==Event::Close){home();notify("Đã đóng sau 5 lần sai PIN");return;}
+  if(ev==Event::Wifi){
+    delay(300);closeWeb();
+    connect(Portal::ssid,Portal::password);changing=true;nextTry=ms()+18500;
+    to(Page::Progress);strlcpy(ui.notice,"Đang kết nối Wi-Fi",sizeof ui.notice);ui.progress=0;return;
+  }
+  if(ev==Event::Failed){home();notify(Portal::error,"Bản đang chạy vẫn được giữ lại");return;}
+  if(ev==Event::Staged){
+    delay(250);home();to(Page::Confirm);autoClose=ms()+120000;held=true;
+    ui.paired=Ota::paired;
+    snprintf(ui.version,sizeof ui.version,"Bin  v%u.%u.%u",unsigned(Ota::incoming/10000),unsigned(Ota::incoming/100%100),unsigned(Ota::incoming%100));
+    strlcpy(ui.digest,Ota::fingerprint,sizeof ui.digest);
+  }
+}
+void connection(uint64_t now){
+  bool connected=!ui.apOpen&&WiFi.isConnected();
+  if(changing){
+    if(connected){
+      changing=false;
+      strlcpy(saved.ssid,Portal::ssid,sizeof saved.ssid);strlcpy(saved.pass,Portal::password,sizeof saved.pass);
+      memset(Portal::password,0,sizeof Portal::password);
+      bool ok=ui.nvs&&prefs.putBytes("wifi",&saved,sizeof saved)==sizeof saved;
+      notify("Đã kết nối Wi-Fi",ok?"Bin đang đồng bộ giờ":"Không lưu được cấu hình",3);
+    }else if(now>=nextTry){
+      changing=false;WiFi.disconnect();memset(Portal::password,0,sizeof Portal::password);
+      connect(saved.ssid,saved.pass);notify("Chưa kết nối được","Kiểm tra tên và mật khẩu Wi-Fi");
+    }else{
+      int n=100-int((nextTry-now)*100/18500);if(n-ui.progress>=5){ui.progress=n;paint=true;}
+    }
+  }
+  if(ui.online!=connected){
+    ui.online=connected;if(connected)configTzTime("ICT-7","pool.ntp.org","time.google.com","time.cloudflare.com");
+    paint=true;
+  }
+  if(!connected&&!changing&&!ui.web&&!ui.apOpen&&saved.ssid[0]&&now>=nextTry)connect(saved.ssid,saved.pass);
+}
+void clockTick(uint64_t now){
+  time_t cur=time(nullptr);tm local={};localtime_r(&cur,&local);
+  if(local.tm_year>=124&&local.tm_year<200){
+    char b[10];strftime(b,sizeof b,"%H:%M",&local);
+    if(strcmp(b,ui.clock)){
+      strlcpy(ui.clock,b,sizeof ui.clock);const char *days[]={"Chủ nhật","Thứ hai","Thứ ba","Thứ tư","Thứ năm","Thứ sáu","Thứ bảy"};
+      snprintf(ui.date,sizeof ui.date,"%s, %02d/%02d/%04d",days[local.tm_wday],local.tm_mday,local.tm_mon+1,local.tm_year+1900);
+      paint=true;
+    }
+  }
+  strlcpy(ui.status,!ui.online?"Chạm Wi-Fi để kết nối":local.tm_year<124?"Đang đồng bộ giờ":"Giờ Việt Nam",sizeof ui.status);
+  if(ui.web&&Portal::action==Event::Idle){
+    if(now>=webEnd){home();return;}
+    ui.remain=(webEnd-now+999)/1000;paint=true;
+  }
+}
+void begin(){
+  Serial.begin(115200);pinMode(0,INPUT_PULLUP);
+  setenv("TZ","ICT-7",1);tzset();
+  isTestBoot=Ota::pending();
+  Panel::initDisplay();
+  ui.flash=ESP.getFlashChipSize()>>20;ui.mem=esp_psram_get_size()>>20;
+  ui.g.buf=(uint16_t*)ps_malloc(480*320*2);
+  if(!ui.g.buf){
+    Serial.println("Bin Desk: no PSRAM");
+    if(isTestBoot)esp_ota_mark_app_invalid_rollback_and_reboot();
+    for(;;){Panel::brightness(20);delay(200);Panel::brightness(0);delay(1000);}
+  }
+  ui.nvs=prefs.begin("bin-desk",false);
+  if(ui.nvs){
+    ui.flipped=prefs.getBool("flip",false);ui.brightness=Bin::clampInt(prefs.getUChar("light",65),10,100);mask=prefs.getUChar("axes",0)&3;
+    if(prefs.getBytesLength("wifi")==sizeof saved)prefs.getBytes("wifi",&saved,sizeof saved);
+    saved.ssid[32]=saved.pass[63]=0;
+    if(prefs.getBytesLength("pub")==32)prefs.getBytes("pub",Ota::known,32);
+  }
+  draw();Panel::brightness(ui.brightness);
+  ui.touchOk=Panel::initTouch();WiFi.persistent(false);WiFi.setHostname("bin");
+  started=ms();checkAt=started+6500;retryAt=started+2200;
+  Serial.printf("Bin Desk " BIN_VERSION " touch=%d NVS=%d PSRAM=%dMB flash=%u trial=%d\n",ui.touchOk,ui.nvs,ui.mem,(unsigned)ESP.getFlashChipSize(),isTestBoot);
+  delay(700);
+  if(saved.ssid[0]){connect(saved.ssid,saved.pass);to(Page::Home);}
+  else portal(true);
+}
+void bootCheck(){
+  if(!isTestBoot)return;
+  if(!ui.nvs||!ui.touchOk||!ui.g.buf||ui.mem<4||ESP.getFlashChipSize()!=16777216||(!saved.ssid[0]&&!ui.web)){
+    Serial.println("Bin Desk diagnostics failed, rolling back");
+    esp_ota_mark_app_invalid_rollback_and_reboot();return;
+  }
+  if(esp_ota_mark_app_valid_cancel_rollback()==ESP_OK){
+    isTestBoot=false;
+    if(prefs.getBytesLength("nextKey")==32){
+      prefs.getBytes("nextKey",Ota::known,32);
+      if(prefs.putBytes("pub",Ota::known,32)==32)prefs.remove("nextKey");
+    }
+  }
+}
+void tick(){
+  networkEvent();
+  uint64_t now=ms();
+  if(now>=clockAt){clockAt=now+1000;connection(now);clockTick(now);}
+  if(!ui.touchOk&&now>retryAt&&ui.page!=Page::Test&&ui.page!=Page::Progress){
+    Wire.end();ui.touchOk=Panel::initTouch();retryAt=ms()+3000;paint=true;
+  }
+  if(isTestBoot&&now>=checkAt){bootCheck();checkAt=now+2000;}
+  if(autoClose&&now>=autoClose){Ota::target=nullptr;home();}
+  if(!ui.web&&webEnd&&now>=webEnd)home();
+  if(Portal::action==Event::Idle)pollInput(ms());
+  now=ms();
+  if(ui.page==Page::Home||ui.page==Page::Face){
+    if(now>nextBlink){nextBlink=now+3500+esp_random()%3400;blinkEnd=now+160;}
+    int mood=now<grin?1:now<blinkEnd?2:0;
+    if(ui.mood!=mood){ui.mood=mood;paint=true;}
+  }
+  if(ui.page==Page::Test&&now>=nextMic){
+    int n=Sound::level();ui.volume=max(n,ui.volume-8);nextMic=now+140;paint=true;
+  }
+  if(paint)draw();
+  delay(4);
+}
+}
