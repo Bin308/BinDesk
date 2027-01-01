@@ -3,25 +3,36 @@
 namespace Desk {
 using Bin::Page;
 using Bin::Point;
+using Bin::Expr;
 using Portal::Event;
 Bin::Ui ui;
+Bin::Engine mind;
 Preferences prefs;
 Point samples[4]{};
 struct WifiProfile {char ssid[33];char pass[64];} saved{};
+// One finger. Taps fire on release so a horizontal drag can switch pages instead.
+struct Gesture {bool down=false,consumed=false,moved=false,longDone=false;Point start{},last{};uint64_t at=0;} gest;
 uint64_t ms(){return esp_timer_get_time()/1000ULL;}
-bool held=false,paint=true,isTestBoot=false,changing=false,mdns=false,bootHeld=false;
-uint64_t started=0,webEnd=0,autoClose=0,checkAt=0,bootAt=0,clockAt=0,retryAt=0,nextTap=0,nextMic=0,nextTry=0,grin=0,nextBlink=0,blinkEnd=0;
-int mask=0;
+bool paint=true,facePaint=false,dimmed=false,isTestBoot=false,changing=false,mdns=false,bootHeld=false;
+uint64_t started=0,webEnd=0,autoClose=0,checkAt=0,bootAt=0,clockAt=0,retryAt=0,nextTap=0,nextMic=0,nextTry=0,lastFrame=0;
+int mask=0,hour=-1;
 void draw(){
-  ui.draw();Panel::show(ui.g.buf,ui.flipped);paint=false;
+  ui.draw();Panel::show(ui.g.buf,ui.flipped);paint=facePaint=false;lastFrame=ms();
 }
+// Only the face changed: send just the columns it occupies.
+void drawFace(){
+  auto c=Bin::faceColumns(ui.page);
+  ui.draw();Panel::show(ui.g.buf,ui.flipped,c.left,c.right);facePaint=false;lastFrame=ms();
+}
+bool lively(Page p){return p==Page::Home||p==Page::Face;}
 void to(Page p){
   if(ui.page==Page::Test&&p!=Page::Test)Sound::stop();
+  if(lively(p)&&!lively(ui.page))mind.wake(ms());
   ui.page=p;paint=true;autoClose=0;
 }
-void notify(const char *s,const char *more="",int seconds=6){
+void notify(const char *s,const char *more="",int seconds=6,Expr face=Expr::Sad){
   strlcpy(ui.notice,s,sizeof ui.notice);strlcpy(ui.details,more,sizeof ui.details);
-  to(Page::Notice);autoClose=ms()+1000*seconds;
+  ui.noticeFace=face;to(Page::Notice);autoClose=ms()+1000*seconds;
 }
 void closeWeb(){
   Portal::stop();ui.web=false;
@@ -75,6 +86,11 @@ void changeRotation(){
   ui.flipped=!ui.flipped;if(ui.nvs)prefs.putBool("flip",ui.flipped);paint=true;
 }
 void startCal(){ui.step=0;to(Page::Calibrate);autoClose=ms()+30000;}
+void cycleLight(){
+  ui.brightness=ui.brightness==65?100:ui.brightness==100?20:ui.brightness==20?40:65;
+  if(ui.nvs)prefs.putUChar("light",ui.brightness);Panel::brightness(ui.brightness);dimmed=false;paint=true;
+}
+void openTest(){to(Page::Test);ui.codec=Sound::begin();ui.volume=0;}
 void accept(){
   if(!Ota::target||!ui.nvs){notify("Không thể lưu cập nhật");return;}
   if(prefs.putBytes("nextKey",Ota::keyId,32)!=32||esp_ota_set_boot_partition(Ota::target)!=ESP_OK){
@@ -84,31 +100,53 @@ void accept(){
   strlcpy(ui.details,"Bin đang khởi động lại",sizeof ui.details);
   to(Page::Install);draw();delay(1050);ESP.restart();
 }
-void tap(int rx,int ry){
-  Point p=Bin::touch(rx,ry,ui.flipped,mask);
-  int x=p.x,y=p.y;
-  if(ui.page==Page::Calibrate){
-    samples[ui.step++]={rx,ry};
-    if(ui.step==4){
-      int m=Bin::detect(samples,ui.flipped);
-      if(m>=0){mask=m;if(ui.nvs)prefs.putUChar("axes101",mask);notify("Đã căn cảm ứng","Cả 4 điểm đều khớp");}
-      else notify("Chưa khớp bốn điểm","Giữ BOOT 3 giây để thử lại");
-    }
-    paint=true;return;
+void calibrate(int rx,int ry){
+  samples[ui.step++]={rx,ry};
+  if(ui.step==4){
+    int m=Bin::detect(samples,ui.flipped);
+    if(m>=0){mask=m;if(ui.nvs)prefs.putUChar("axes101",mask);notify("Đã căn cảm ứng","Cả 4 điểm đều khớp",6,Expr::Happy);}
+    else notify("Chưa khớp bốn điểm","Giữ BOOT 3 giây để thử lại");
   }
-  if(ui.page==Page::Home){
-    if(y<56&&x>340){
-      ui.brightness=ui.brightness==65?100:ui.brightness==100?20:ui.brightness==20?40:65;
-      if(ui.nvs)prefs.putUChar("light",ui.brightness);Panel::brightness(ui.brightness);paint=true;
-    }else if(y>236){
-      if(x<163)portal(false);
-      else if(x<318){to(Page::Test);ui.codec=Sound::begin();ui.volume=0;}
-      else portal(false);
-    }else if(y>=52&&x<224){to(Page::Face);grin=ms()+950;}
-    else{grin=ms()+1100;paint=true;}
+  paint=true;
+}
+// Is this point on Bin's face? Also returns where to look, in face units.
+bool onFace(Point p,float &lx,float &ly){
+  int cx=ui.page==Page::Face?240:112,cy=ui.page==Page::Face?138:158,s=ui.page==Page::Face?2:1;
+  lx=float(p.x-cx)/(80*s);ly=float(p.y-cy)/(60*s);
+  return ui.page==Page::Face||(ui.page==Page::Home&&p.x<232&&p.y>=56&&p.y<250);
+}
+void longPress(Point p){
+  float lx,ly;
+  if(lively(ui.page)&&onFace(p,lx,ly)){mind.pet(ms());gest.longDone=true;}
+}
+// dir=+1 moves right in the carousel (finger swiped to the left).
+void swipe(int dir){
+  const Page order[]={Page::Face,Page::Home,Page::Menu};
+  int s=ui.page==Page::Face?0:ui.page==Page::Home?1:ui.page==Page::Menu?2:-1;
+  if(s<0){if(ui.page==Page::Test&&dir<0)to(Page::Menu);return;}
+  s+=dir;if(s>=0&&s<3)to(order[s]);
+}
+void tap(int x,int y){
+  uint64_t now=ms();
+  if(lively(ui.page)){
+    float lx,ly;
+    if(ui.page==Page::Home&&y<56&&x>340)cycleLight();
+    else if(onFace({x,y},lx,ly)){mind.tap(now);mind.lookAt(lx,ly,now);}
+    else mind.tap(now);
     return;
   }
-  if(ui.page==Page::Face){home();grin=ms()+850;return;}
+  if(ui.page==Page::Menu){
+    if(y<60&&x>350){home();return;}
+    switch(Bin::menuTile(x,y)){
+      case 0: case 1: portal(false);break;
+      case 2: openTest();break;
+      case 3: cycleLight();break;
+      case 4: changeRotation();break;
+      case 5: startCal();break;
+      default: break;
+    }
+    return;
+  }
   if(ui.page==Page::Notice){if(y>225)home();return;}
   if(ui.page==Page::Confirm&&y>=248&&y<306){
     if(x>=242&&x<464)accept();
@@ -127,7 +165,7 @@ void tap(int rx,int ry){
   }
 }
 void pollInput(uint64_t now){
-  if(ui.page==Page::Progress||ui.page==Page::Install)return;
+  if(ui.page==Page::Progress||ui.page==Page::Install){gest.consumed=true;return;}
   bool down=digitalRead(0)==LOW;
   if(!down&&bootAt){
     if(!bootHeld&&now-bootAt>40&&ui.page!=Page::Confirm&&ui.page!=Page::Calibrate)changeRotation();
@@ -140,8 +178,28 @@ void pollInput(uint64_t now){
   if(now<nextTap||!ui.touchOk)return;
   nextTap=now+14;int rx,ry;
   int pressed=Panel::sample(rx,ry);
-  if(!pressed){held=false;return;}
-  if(pressed==1&&!held){held=true;tap(rx,ry);}
+  if(pressed<0)return;  // transient I2C error or two fingers, keep the current state
+  if(pressed){
+    Point p=Bin::touch(rx,ry,ui.flipped,mask);
+    if(!gest.down){
+      gest={};gest.down=true;gest.start=gest.last=p;gest.at=now;
+      if(dimmed||mind.asleep)gest.consumed=true;  // the first touch only wakes Bin
+      mind.wake(now);
+      // Calibration needs raw coordinates, taken on press.
+      if(ui.page==Page::Calibrate){gest.consumed=true;calibrate(rx,ry);}
+      return;
+    }
+    gest.last=p;
+    if(abs(p.x-gest.start.x)>20||abs(p.y-gest.start.y)>20)gest.moved=true;
+    if(!gest.moved&&!gest.longDone&&!gest.consumed&&now-gest.at>650)longPress(gest.start);
+    return;
+  }
+  if(!gest.down)return;
+  gest.down=false;
+  if(gest.consumed||gest.longDone)return;
+  int dx=gest.last.x-gest.start.x,dy=gest.last.y-gest.start.y;
+  if(abs(dx)>70&&abs(dx)>2*abs(dy))swipe(dx<0?1:-1);
+  else if(!gest.moved)tap(gest.start.x,gest.start.y);
 }
 void networkEvent(){
   Event ev=Portal::action.load();
@@ -159,7 +217,7 @@ void networkEvent(){
   }
   if(ev==Event::Failed){home();notify(Portal::error,"Bản đang chạy vẫn được giữ lại");return;}
   if(ev==Event::Staged){
-    delay(250);home();to(Page::Confirm);autoClose=ms()+120000;held=true;
+    delay(250);home();to(Page::Confirm);autoClose=ms()+120000;gest.consumed=true;
     ui.paired=Ota::paired;
     snprintf(ui.version,sizeof ui.version,"Bin  v%u.%u.%u",unsigned(Ota::incoming/10000),unsigned(Ota::incoming/100%100),unsigned(Ota::incoming%100));
     strlcpy(ui.digest,Ota::fingerprint,sizeof ui.digest);
@@ -173,7 +231,7 @@ void connection(uint64_t now){
       strlcpy(saved.ssid,Portal::ssid,sizeof saved.ssid);strlcpy(saved.pass,Portal::password,sizeof saved.pass);
       memset(Portal::password,0,sizeof Portal::password);
       bool ok=ui.nvs&&prefs.putBytes("wifi",&saved,sizeof saved)==sizeof saved;
-      notify("Đã kết nối Wi-Fi",ok?"Bin đang đồng bộ giờ":"Không lưu được cấu hình",3);
+      notify("Đã kết nối Wi-Fi",ok?"Bin đang đồng bộ giờ":"Không lưu được cấu hình",3,ok?Expr::Happy:Expr::Sad);
     }else if(now>=nextTry){
       changing=false;WiFi.disconnect();memset(Portal::password,0,sizeof Portal::password);
       connect(saved.ssid,saved.pass);notify("Chưa kết nối được","Kiểm tra tên và mật khẩu Wi-Fi");
@@ -189,7 +247,9 @@ void connection(uint64_t now){
 }
 void clockTick(uint64_t now){
   time_t cur=time(nullptr);tm local={};localtime_r(&cur,&local);
-  if(local.tm_year>=124&&local.tm_year<200){
+  bool valid=local.tm_year>=124&&local.tm_year<200;
+  hour=valid?local.tm_hour:-1;
+  if(valid){
     char b[10];strftime(b,sizeof b,"%H:%M",&local);
     if(strcmp(b,ui.clock)){
       strlcpy(ui.clock,b,sizeof ui.clock);const char *days[]={"Chủ nhật","Thứ hai","Thứ ba","Thứ tư","Thứ năm","Thứ sáu","Thứ bảy"};
@@ -197,7 +257,7 @@ void clockTick(uint64_t now){
       paint=true;
     }
   }
-  strlcpy(ui.status,!ui.online?"Chạm Wi-Fi để kết nối":local.tm_year<124?"Đang đồng bộ giờ":"Giờ Việt Nam",sizeof ui.status);
+  strlcpy(ui.status,!ui.online?"Mở Cài đặt để nối Wi-Fi":local.tm_year<124?"Đang đồng bộ giờ":"Giờ Việt Nam",sizeof ui.status);
   if(ui.web&&Portal::action==Event::Idle){
     if(now>=webEnd){home();return;}
     ui.remain=(webEnd-now+999)/1000;paint=true;
@@ -210,6 +270,7 @@ void begin(){
   Panel::initDisplay();
   ui.flash=ESP.getFlashChipSize()>>20;ui.mem=esp_psram_get_size()>>20;
   ui.g.buf=(uint16_t*)ps_malloc(480*320*2);
+  ui.cache=(uint16_t*)ps_malloc(480*320*2);  // optional, speeds up animation frames
   if(!ui.g.buf){
     Serial.println("Bin Desk: no PSRAM");
     if(isTestBoot)esp_ota_mark_app_invalid_rollback_and_reboot();
@@ -223,11 +284,14 @@ void begin(){
     saved.ssid[32]=saved.pass[63]=0;
     if(prefs.getBytesLength("pub")==32)prefs.getBytes("pub",Ota::known,32);
   }
-  draw();Panel::brightness(ui.brightness);
+  ui.pose.open=0;draw();Panel::brightness(ui.brightness);
   ui.touchOk=Panel::initTouch();WiFi.persistent(false);WiFi.setHostname("bin");
   started=ms();checkAt=started+6500;retryAt=started+2200;
   Serial.printf("Bin Desk " BIN_VERSION " touch=%d NVS=%d PSRAM=%dMB flash=%u trial=%d\n",ui.touchOk,ui.nvs,ui.mem,(unsigned)ESP.getFlashChipSize(),isTestBoot);
-  delay(700);
+  // Bin wakes up: open the eyes, then smile.
+  for(int k=0;k<=100;k+=20){ui.pose.open=k;ui.draw();Panel::show(ui.g.buf,ui.flipped,120,360);delay(35);}
+  delay(260);ui.pose=Bin::Pose();ui.pose.expr=Expr::Happy;draw();delay(380);
+  ui.pose=Bin::Pose();mind.start(ms(),esp_random());
   if(saved.ssid[0]){connect(saved.ssid,saved.pass);to(Page::Home);}
   else portal(true);
 }
@@ -257,15 +321,19 @@ void tick(){
   if(!ui.web&&webEnd&&now>=webEnd)home();
   if(Portal::action==Event::Idle)pollInput(ms());
   now=ms();
-  if(ui.page==Page::Home||ui.page==Page::Face){
-    if(now>nextBlink){nextBlink=now+3500+esp_random()%3400;blinkEnd=now+160;}
-    int mood=now<grin?1:now<blinkEnd?2:0;
-    if(ui.mood!=mood){ui.mood=mood;paint=true;}
-  }
+  if(lively(ui.page)){
+    Bin::Pose p=mind.update(now,hour,ui.online,saved.ssid[0]!=0);
+    if(p!=ui.pose&&(paint||now-lastFrame>=30)){ui.pose=p;facePaint=true;}
+    // Dim the backlight while Bin sleeps; any touch restores it.
+    if(mind.asleep!=dimmed){
+      dimmed=mind.asleep;Panel::brightness(dimmed?max(6,ui.brightness/4):ui.brightness);
+    }
+  }else if(dimmed){dimmed=false;Panel::brightness(ui.brightness);}
   if(ui.page==Page::Test&&now>=nextMic){
     int n=Sound::level();ui.volume=max(n,ui.volume-8);nextMic=now+140;paint=true;
   }
   if(paint)draw();
+  else if(facePaint)drawFace();
   delay(4);
 }
 }

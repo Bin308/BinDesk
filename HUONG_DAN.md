@@ -26,15 +26,18 @@ Lệnh đọc phải thành công. Với bản 16 MB, kết quả cuối là **1
 
 - Lần đầu, quét mã QR để vào mạng Bin-XXXX. Nếu điện thoại hỏi, chọn giữ kết nối dù mạng không có Internet. Mã QR lần đầu chỉ để nối Wi-Fi. Mở **http://192.168.4.1** trong trình duyệt, nhập PIN 6 số ở bên phải màn hình Bin.
 - Gõ đúng tên và mật khẩu mạng Wi-Fi 2,4 GHz. Điểm phát tạm sẽ đóng. Xem kết quả trên màn hình Bin. Nếu kết nối lỗi, nhấn Wi-Fi trên màn hình để thử lại. Cấu hình cũ chỉ bị thay sau khi kết nối mới thành công.
-- Sau khi kết nối, chạm Wi-Fi hoặc Cập nhật để mở quản lý trên mạng nhà. Quét QR mới hoặc nhập địa chỉ IP hiện trên máy. Có thể dùng http://bin.local nếu thiết bị hỗ trợ mDNS. Phiên mở 10 phút. Rời trang trên Bin hoặc nhập sai PIN 5 lần sẽ đóng phiên.
+- Sau khi kết nối, vuốt sang trang Cài đặt rồi chạm Wi-Fi hoặc Cập nhật để mở quản lý trên mạng nhà. Quét QR mới hoặc nhập địa chỉ IP hiện trên máy. Có thể dùng http://bin.local nếu thiết bị hỗ trợ mDNS. Phiên mở 10 phút. Rời trang trên Bin hoặc nhập sai PIN 5 lần sẽ đóng phiên.
 - Chỉ dùng trang HTTP trên mạng tin cậy. Không chuyển tiếp cổng 80 ra Internet. Dùng mạng trực tiếp của Bin để nhập thông tin Wi-Fi. NVS lưu cấu hình trên bo, bản này không bật mã hóa flash.
 - Có Internet, Bin tự đồng bộ giờ Việt Nam. Khi ngoại tuyến, dùng Đồng bộ giờ trên điện thoại để đặt giờ. Sau khi mất nguồn, giờ có thể cần đồng bộ lại.
 
 ## 4. Kiểm tra trên bàn
 
-- Chạm mặt Bin để phóng to. Chạm lần nữa để quay lại. Chạm độ sáng phía trên bên phải để đổi mức. Độ sáng và chiều xoay được lưu.
-- Chạm Kiểm tra. Dải màu từ trái sang phải là đỏ, xanh lá, xanh dương, trắng, đen. Kiểm tra flash 16 MB và PSRAM 8 MB.
-- Chạm Cảm ứng để thử bốn điểm theo thứ tự. Nếu chạm không khớp, thử giữ BOOT 3 giây. Bài thử thoát sau 30 giây.
+- Từ v1.1, vuốt ngang để chuyển ba trang: Khuôn mặt ← Trang chính → Cài đặt. Ba chấm ở đáy cho biết đang ở trang nào. Ở Kiểm tra, vuốt sang phải để quay về Cài đặt.
+- Chạm mặt Bin để Bin cười và nhìn theo ngón tay. Giữ ngón tay trên mặt khoảng 1 giây để vuốt ve, Bin hiện mắt trái tim. Chạm liên tục 4 lần Bin sẽ ngạc nhiên.
+- Khi không ai chạm, Bin tự chớp mắt, đảo mắt và thở nhẹ. Sau 3 phút Bin buồn ngủ và ngáp, sau 20 phút Bin ngủ và giảm đèn nền. Từ 22 giờ đến 6 giờ, Bin buồn ngủ sau 1 phút và ngủ sau 5 phút. Chạm một lần để đánh thức, lần chạm này không kích hoạt nút nào. Khi mất Wi-Fi, thỉnh thoảng Bin sẽ buồn.
+- Chạm độ sáng phía trên bên phải trang chính, hoặc ô Độ sáng trong Cài đặt, để đổi mức. Độ sáng và chiều xoay được lưu.
+- Trong Cài đặt, chạm Kiểm tra. Dải màu từ trái sang phải là đỏ, xanh lá, xanh dương, trắng, đen. Kiểm tra flash 16 MB và PSRAM 8 MB.
+- Chạm Cảm ứng (hoặc ô Cảm ứng trong Cài đặt) để thử bốn điểm theo thứ tự. Nếu chạm không khớp, thử giữ BOOT 3 giây. Bài thử thoát sau 30 giây.
 - Khi mở Kiểm tra, nói gần micro để quan sát thanh tín hiệu. Chạm Thử loa để phát hai nốt nhỏ từ loa phía sau. Không lưu hoặc truyền giọng nói. Thoát màn hình sẽ dừng I2S. Kiểm tra khả năng nghe trực tiếp vì máy không thể tự xác nhận loa phát ra âm thanh.
 
 ## 5. Nạp bản tiếp theo qua Wi-Fi

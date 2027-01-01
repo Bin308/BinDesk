@@ -1,6 +1,7 @@
 #include "../firmware/BinDesk/Screen.h"
 #include "../firmware/BinDesk/Package.h"
 #include <cassert>
+#include <algorithm>
 #include <vector>
 using namespace Bin;
 // Independently model the panel as observed on the 1.0.0 setup page.
@@ -61,5 +62,89 @@ int main(){
   run(Page::Network,"wifi.ppm");run(Page::Calibrate,nullptr);run(Page::Progress,nullptr);
   strcpy(ui.digest,"DB9F6A33C454A6555234");strcpy(ui.version,"Bin v" BIN_VERSION);run(Page::Confirm,"confirm.ppm");
   run(Page::Notice,nullptr);run(Page::Install,nullptr);
-  puts("UI bounds, 1,228,800 transformed touch points, calibration and OTA header checks passed.");
+  run(Page::Menu,"menu.ppm");
+  // Menu hit areas
+  assert(menuTile(15,100)==-1&&menuTile(16,70)==0&&menuTile(159,157)==0&&menuTile(160,100)==-1);
+  assert(menuTile(168,100)==1&&menuTile(463,257)==5&&menuTile(464,200)==-1&&menuTile(100,258)==-1);
+  assert(menuTile(100,170)==3&&menuTile(250,200)==4&&menuTile(300,60)==-1);
+  // Every expression, gaze, blink and breathing offset stays inside the columns sent
+  // by the partial redraw, so the rest of the panel never goes stale.
+  std::vector<Pose> poses;
+  for(int e=0;e<8;e++)for(int gx:{-10,10})for(int gy:{-6,6})for(int bob:{-2,2})for(int open:{0,8,30,50,100}){
+    Pose p;p.expr=Expr(e);p.gx=gx;p.gy=gy;p.bob=bob;p.open=open;poses.push_back(p);
+    if(p.expr==Expr::Sleep&&open==100)for(int z=0;z<30;z++){p.zz=z;poses.push_back(p);}
+  }
+  std::vector<Color> ref(480*320);
+  for(Page page:{Page::Home,Page::Face,Page::Boot}){
+    Span c=page==Page::Boot?Span{120,360}:faceColumns(page);
+    ui.pose=Pose();ui.page=page;ui.draw();std::copy(ui.g.buf,ui.g.buf+480*320,ref.begin());
+    for(const Pose &p:poses){
+      ui.pose=p;ui.draw();assert(frame.front()==0x7bde&&frame.back()==0x7bde);
+      for(int y=0;y<320;y++)for(int x=0;x<480;x++)if(x<c.left||x>c.right)assert(ui.g.buf[y*480+x]==ref[y*480+x]);
+    }
+  }
+  const char *names[]={"neutral","happy","sad","surprised","love","yawn","sleepy","sleep"};
+  for(int e=0;e<8;e++){
+    char file[40];snprintf(file,sizeof file,"face_%s.ppm",names[e]);
+    ui.pose=Pose();ui.pose.expr=Expr(e);if(ui.pose.expr==Expr::Sleep)ui.pose.zz=12;
+    run(Page::Face,file);
+  }
+  // Background cache gives identical frames.
+  std::vector<Color> spare(480*320);
+  ui.pose=Pose();ui.page=Page::Home;ui.draw();std::copy(ui.g.buf,ui.g.buf+480*320,ref.begin());
+  ui.cache=spare.data();ui.draw();ui.draw();
+  assert(std::equal(ref.begin(),ref.end(),ui.g.buf));
+  ui.page=Page::Test;ui.draw();ui.page=Page::Home;ui.draw();
+  assert(std::equal(ref.begin(),ref.end(),ui.g.buf));
+  ui.cache=nullptr;
+  // Face engine behaviour, deterministic seed, simulated 20 ms frames.
+  {
+    Engine m;uint64_t t=1000;m.start(t,7);
+    bool blinked=false,looked=false;
+    for(;t<61000;t+=20){
+      Pose p=m.update(t,12,true,true);
+      assert(p.open>=0&&p.open<=100&&abs(p.gx)<=10&&abs(p.gy)<=6&&abs(p.bob)<=2&&p.zz==-1);
+      assert(p.expr==Expr::Neutral);
+      if(p.open<50)blinked=true;
+      if(abs(p.gx)>=3)looked=true;
+    }
+    assert(blinked&&looked);
+    m.tap(t);assert(m.update(t,12,true,true).expr==Expr::Happy);
+    t+=1200;assert(m.update(t,12,true,true).expr==Expr::Neutral);
+    for(int i=0;i<4;i++){t+=150;m.tap(t);}
+    assert(m.update(t,12,true,true).expr==Expr::Surprised);
+    t+=1500;m.pet(t);assert(m.update(t,12,true,true).expr==Expr::Love);
+    t+=3000;m.upset(t);assert(m.update(t,12,true,true).expr==Expr::Sad);
+    // Daytime: drowsy after 3 minutes, yawns, asleep after 20.
+    t+=4000;m.wake(t);uint64_t from=t;bool yawned=false,drowsy=false;
+    for(;t<from+19*Engine::minute;t+=20){
+      Expr e=m.update(t,12,true,true).expr;
+      if(t<from+2*Engine::minute)assert(e!=Expr::Sleepy&&e!=Expr::Sleep);
+      if(e==Expr::Sleepy)drowsy=true;
+      if(e==Expr::Yawn)yawned=true;
+      assert(e!=Expr::Sleep);
+    }
+    assert(drowsy&&yawned);
+    for(;t<from+21*Engine::minute;t+=20)m.update(t,12,true,true);
+    Pose p=m.update(t,12,true,true);
+    assert(m.asleep&&p.expr==Expr::Sleep&&p.zz>=0&&p.zz<30&&p.gx==0&&p.gy==0);
+    m.wake(t);assert(!m.asleep&&m.update(t,12,true,true).expr==Expr::Surprised);
+    // Night: asleep after 5 minutes.
+    t+=1000;m.wake(t);from=t;
+    for(;t<from+4*Engine::minute;t+=20)assert(m.update(t,23,true,true).expr!=Expr::Sleep);
+    for(;t<from+6*Engine::minute;t+=20)m.update(t,23,true,true);
+    assert(m.asleep);
+    m.tap(t);assert(!m.asleep&&m.update(t,23,true,true).expr==Expr::Surprised);
+    // Offline with a saved network: an occasional sad look, never when unconfigured.
+    Engine a,b;a.start(0,3);b.start(0,3);bool sad=false;
+    for(uint64_t u=0;u<100000;u+=20){
+      a.lastTouch=b.lastTouch=u;
+      if(a.update(u,12,false,true).expr==Expr::Sad)sad=true;
+      assert(b.update(u,12,false,false).expr!=Expr::Sad);
+    }
+    assert(sad);
+    // Looking at a touch point is clamped.
+    a.lookAt(5,-5,200000);assert(a.tx==1&&a.ty<-0.59f);
+  }
+  puts("UI bounds, partial redraw columns, face engine, 1,228,800 transformed touch points, calibration and OTA header checks passed.");
 }

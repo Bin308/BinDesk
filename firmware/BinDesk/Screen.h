@@ -2,19 +2,35 @@
 #include "Version.h"
 #include "Canvas.h"
 #include "Geometry.h"
+#include "Face.h"
 #include <stdio.h>
 #include <string.h>
 namespace Bin {
-enum class Page { Boot,Home,Face,Network,Manage,Test,Calibrate,Progress,Confirm,Notice,Install };
+enum class Page { Boot,Home,Face,Network,Manage,Test,Calibrate,Progress,Confirm,Notice,Install,Menu };
+// Swipe carousel: Face <- Home -> Menu. Columns that change when only the face moves.
+struct Span { int left,right; };
+inline Span faceColumns(Page p){return p==Page::Face?Span{80,431}:p==Page::Home?Span{0,231}:Span{0,479};}
 constexpr Color night=hex(0x0c1025), lavender=hex(0xcecff8), ice=hex(0x82f5d8), pink=hex(0xfc99b7),
-                panel=hex(0x292d4f), lightPanel=hex(0x3c4066),muted=hex(0xa1acd9),deep=hex(0x0f2531);
+                panel=hex(0x292d4f), lightPanel=hex(0x3c4066),muted=hex(0xa1acd9),deep=hex(0x0f2531),
+                mouthDark=hex(0x1a1e38),glint=hex(0xdffff4);
+// Menu tiles: 3 x 2, 144 x 88, columns every 152 px from x=16, rows every 100 px.
+constexpr int menuTop=70;
+inline int menuTile(int x,int y){
+  int c=(x-16)/152,r=(y-menuTop)/100;
+  if(x<16||y<menuTop||c>2||r>1||(x-16)%152>=144||(y-menuTop)%100>=88)return -1;
+  return r*3+c;
+}
 struct Ui {
   Canvas g;
   Page page=Page::Boot;
   char ip[24]="", ap[22]="",password[18]="",pin[12]="",clock[8]="--:--",date[40]="Chưa đặt giờ",
        status[72]="Chưa kết nối",notice[112]="",details[100]="",digest[24]="",version[24]="";
   bool online=false,apOpen=false,web=false,touchOk=false,nvs=false,codec=false,flipped=false,paired=false;
-  int brightness=65, step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0, mood=0;
+  int brightness=65, step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0;
+  Pose pose;
+  Expr noticeFace=Expr::Neutral;
+  Color *cache=nullptr;  // optional second frame buffer holding the last background
+  int cached=-1;
   bool qr[49*49]={};
   void txt(int x,int y,const char *s,const Typeface &f=font18,Color col=white,int align=0){
     g.label(x,y,s,f,col,align);
@@ -23,6 +39,11 @@ struct Ui {
     g.key(x,y,w,h,s,primary?ice:panel,primary?deep:white,font18);
   }
   void background(bool landscape=false){
+    if(cache&&cached==int(landscape)){memcpy(g.buf,cache,480*320*sizeof(Color));return;}
+    paintBackground(landscape);
+    if(cache){memcpy(cache,g.buf,480*320*sizeof(Color));cached=landscape;}
+  }
+  void paintBackground(bool landscape){
     for(int y=0;y<320;y++)g.span(0,y,480,mix(night,hex(0x28264a),y,320));
     if(!landscape)return;
     for(int n=0;n<29;n++){
@@ -38,20 +59,83 @@ struct Ui {
       for(int z=y;z<320;z++)g.buf[z*480+x]=colors[i];
     }
   }
-  void face(int x,int y,int size,int expression){
-    int d=36*size;
-    for(int sign:{-1,1}){
-      int cx=x+sign*d, cy=y-11*size;
-      if(expression==1||expression==2){
-        for(int i=-13;i<=13;i++)g.dot(cx+i*size,cy+(expression==2?-1:1)*(i*i/19-3)*size,3*size,ice);
-      }else{
-        for(int i=5;i>0;i--)g.box(cx-(13+i)*size,cy-(26+i)*size,(26+2*i)*size,(52+2*i)*size,(13+i)*size,mix(hex(0x1a1e38),hex(0x226564),6-i,6));
-        g.box(cx-13*size,cy-26*size,26*size,52*size,13*size,ice);
-        g.box(cx-7*size,cy-20*size,9*size,14*size,4*size,hex(0xdffff4));
-      }
-      g.box(x+sign*62*size-10*size,y+15*size,20*size,7*size,4*size,pink);
+  // Lower half of a disc, flat edge on top.
+  void bowl(int x,int y,int r,Color c){
+    for(int j=0;j<=r;j++){int n=int(sqrtf(float(r*r-j*j))+0.35f);g.span(x-n,y+j,2*n+1,c);}
+  }
+  void heart(int x,int y,int r,Color c){
+    g.dot(x-r,y,r,c);g.dot(x+r,y,r,c);
+    int h=r*22/10;
+    for(int j=0;j<=h;j++){int n=2*r*(h-j)/h;g.span(x-n,y+j,2*n+1,c);}
+    g.dot(x-r,y-r/3,larger(1,r/4),hex(0xffd0df));
+  }
+  void arc(int cx,int cy,int s,int dir,Color c){
+    for(int i=-13;i<=13;i++)g.dot(cx+i*s,cy+dir*(i*i/19-3)*s,3*s,c);
+  }
+  void eye(int cx,int cy,int s,int sign,const Pose &p){
+    Expr e=p.expr;
+    switch(e){
+      case Expr::Happy: arc(cx,cy,s,1,ice);return;
+      case Expr::Sleep: arc(cx,cy+6*s,s,-1,ice);return;
+      case Expr::Yawn:  // squeezed > <
+        g.line(cx+sign*10*s,cy-9*s,cx-sign*8*s,cy,ice,2*s);g.line(cx-sign*8*s,cy,cx+sign*10*s,cy+9*s,ice,2*s);return;
+      case Expr::Love: heart(cx,cy-4*s,9*s,pink);return;
+      default: break;
     }
-    for(int i=-13;i<=13;i++)g.dot(x+i*size,y+(25-i*i/15)*size,2*size+1,ice);
+    bool wide=e==Expr::Surprised;
+    int w=(wide?30:26)*s,full=(wide?58:52)*s,open=e==Expr::Sad?p.open*82/100:p.open;
+    int h=full*open/100,bottom=cy+full/2;
+    if(h<9*s){g.line(cx-12*s,bottom-4*s,cx+12*s,bottom-4*s,ice,2*s);}
+    else{
+      int top=bottom-h;
+      for(int i=5;i>0;i--)g.box(cx-w/2-i*s,top-i*s,w+2*i*s,h+2*i*s,w/2+i*s,mix(mouthDark,hex(0x226564),6-i,6));
+      g.box(cx-w/2,top,w,h,w/2,ice);
+      if(h>=28*s)g.box(cx-7*s+p.gx*s/5,top+6*s+p.gy*s/4,9*s,14*s,4*s,glint);
+    }
+    if(e==Expr::Sad){
+      int ey=cy-full/2;
+      g.line(cx+sign*15*s,ey-5*s,cx-sign*12*s,ey-14*s,lavender,2*s);
+    }
+  }
+  void mouth(int x,int y,int s,Expr e){
+    switch(e){
+      case Expr::Happy:
+        bowl(x,y+13*s,15*s,ice);bowl(x,y+15*s,12*s,mouthDark);g.dot(x,y+23*s,4*s,pink);break;
+      case Expr::Sad:
+        for(int i=-11;i<=11;i++)g.dot(x+i*s,y+(16+i*i/18)*s,2*s+1,ice);break;
+      case Expr::Surprised:
+        g.dot(x,y+22*s,9*s,ice);g.dot(x,y+22*s,6*s,mouthDark);break;
+      case Expr::Yawn:
+        g.box(x-13*s,y+6*s,26*s,34*s,13*s,ice);g.box(x-10*s,y+9*s,20*s,28*s,10*s,mouthDark);break;
+      case Expr::Sleep:
+        g.line(x-6*s,y+21*s,x+6*s,y+21*s,ice,s+1);break;
+      case Expr::Sleepy:
+        for(int i=-8;i<=8;i++)g.dot(x+i*s,y+(22-i*i/15)*s,2*s+1,ice);break;
+      default:
+        for(int i=-13;i<=13;i++)g.dot(x+i*s,y+(25-i*i/15)*s,2*s+1,ice);
+    }
+  }
+  void face(int x,int y,int s,const Pose &p){
+    Expr e=p.expr;
+    y+=p.bob*s;
+    bool warm=e==Expr::Happy||e==Expr::Love;
+    for(int sign:{-1,1}){
+      int cx=x+sign*36*s+p.gx*s*8/10, cy=y-11*s+p.gy*s*6/10;
+      eye(cx,cy,s,sign,p);
+      if(e==Expr::Sad)continue;
+      int bw=(warm?26:20)*s,bh=(warm?9:7)*s;
+      g.box(x+sign*62*s-bw/2,y+15*s,bw,bh,4*s,e==Expr::Sleep?mix(pink,night,6,10):pink);
+    }
+    mouth(x+p.gx*s/4,y,s,e);
+    if(p.zz>=0)for(int k=0;k<3;k++){
+      int q=(p.zz+k*10)%30;
+      const Typeface &f=q<10?font15:q<20?font18:font22;
+      txt(x+56*s+q,y-34*s-2*q,"z",f,q>24?muted:lavender,-1);
+    }
+  }
+  void face(int x,int y,int s,Expr e){Pose p;p.expr=e;face(x,y,s,p);}
+  void dots(int active){
+    for(int i=0;i<3;i++)g.dot(222+18*i,303,i==active?5:4,i==active?ice:lightPanel);
   }
   void title(const char *text){
     txt(20,29,text,font22,white,-1);button(365,8,98,"Về",false,42);
@@ -63,19 +147,32 @@ struct Ui {
     g.box(353,9,111,39,15,panel);txt(408,29,b,font15);
   }
   void draw(){
-    background(page==Page::Home||page==Page::Face||page==Page::Boot);
+    background(page==Page::Home||page==Page::Face||page==Page::Boot||page==Page::Menu);
     char b[92];
     switch(page){
       case Page::Boot:
-        face(240,115,1,0);txt(240,195,"Bin Desk",font22);txt(240,224,"v" BIN_VERSION,font15,ice);break;
+        face(240,115,1,pose);txt(240,195,"Bin Desk",font22);txt(240,224,"v" BIN_VERSION,font15,ice);break;
       case Page::Home:
-        brand();face(110,135,1,mood);
-        txt(325,105,clock,font56);txt(325,152,date,font18,lavender);
-        txt(325,180,touchOk?status:"Lỗi cảm ứng",font15,touchOk?ice:pink);
-        button(16,251,142,"Wi-Fi",!online);button(168,251,144,"Kiểm tra");button(322,251,142,"Cập nhật",online);
+        brand();face(112,158,1,pose);
+        txt(338,112,clock,font56);txt(338,160,date,font18,lavender);
+        txt(338,189,touchOk?status:"Lỗi cảm ứng",font15,touchOk?ice:pink);
+        txt(240,274,"Vuốt ngang để xem khuôn mặt và cài đặt",font15,muted);dots(1);
         break;
       case Page::Face:
-        face(240,145,2,mood);txt(240,261,clock,font36);break;
+        face(240,138,2,pose);txt(240,262,clock,font36);dots(0);break;
+      case Page::Menu: {
+        title("Cài đặt");
+        const char *names[]={"Wi-Fi","Cập nhật","Kiểm tra","Độ sáng","Xoay 180","Cảm ứng"};
+        char light[16];snprintf(light,sizeof light,"%d%%",brightness);
+        const char *subs[]={online?"Đã kết nối":"Chưa kết nối","Qua điện thoại","Loa và micro",light,
+                            flipped?"Đã xoay":"Mặc định","Căn 4 góc"};
+        for(int i=0;i<6;i++){
+          int x=16+(i%3)*152,y=menuTop+(i/3)*100;
+          g.box(x,y,144,88,16,panel);g.dot(x+22,y+27,5,i==0&&!online?pink:ice);
+          txt(x+36,y+27,names[i],font18,white,-1);txt(x+16,y+62,subs[i],font15,lavender,-1);
+        }
+        dots(2);break;
+      }
       case Page::Network: case Page::Manage: {
         title(apOpen?"Kết nối với Bin":"Quản lý Bin");
         if(!web){
@@ -144,7 +241,7 @@ struct Ui {
         txt(240,199,paired?"Đã xác minh khóa đã lưu":"Khóa mới. Chỉ tin khi mã khớp.",font18,paired?ice:pink);
         button(16,249,212,"Hủy");button(242,249,222,paired?"Cài đặt":"Tin và cài",true);break;
       case Page::Notice: case Page::Install:
-        face(240,90,1,page==Page::Install?1:0);txt(240,163,notice,font22);
+        face(240,90,1,page==Page::Install?Expr::Happy:noticeFace);txt(240,163,notice,font22);
         txt(240,200,details,font18,lavender);
         if(page==Page::Notice)button(120,249,240,"Đã hiểu",true);
         break;

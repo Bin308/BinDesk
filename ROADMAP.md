@@ -1,0 +1,63 @@
+# Lộ trình Bin Desk AI
+
+Mỗi giai đoạn là một bản firmware chạy độc lập, thử trên bo thật xong mới làm tiếp. Ưu tiên hoàn thiện v1.0 đến v1.3: dù chưa có AI, Bin vẫn là thiết bị hữu ích và dễ thương để dùng hằng ngày.
+
+| Phiên bản | Mục tiêu | Trạng thái |
+|---|---|---|
+| v1.0 | Hoạt động ổn định trên phần cứng | Xong phần mềm (1.0.2), cần thử trên bo |
+| v1.1 | Bin có khuôn mặt và biểu cảm | Đang thử (1.1.0) |
+| v1.2 | Đồng hồ thông minh để bàn | Chưa làm |
+| v1.3 | Quản lý và cập nhật từ xa | Một phần đã có từ v1.0 |
+| v2.0 | Trò chuyện AI bằng giọng nói | Chưa làm |
+| v2.1 | Trí nhớ và tính cách | Chưa làm |
+| v3.0 | Trợ lý máy tính | Chưa làm |
+| v3.1 | Trợ lý máy in 3D | Chưa làm |
+| v4.0 | Hệ sinh thái hoàn chỉnh | Chưa làm |
+
+## v1.0: Nền tảng firmware
+- [x] Màn hình và cảm ứng ngang 480 × 320, xoay 180°, căn 4 góc
+- [x] Kiểm tra màn hình, micro, loa, bộ nhớ
+- [x] Wi-Fi (QR, PIN, dò mạng), đồng bộ giờ Việt Nam
+- [x] Lưu cấu hình trong NVS
+- [x] Màn hình khởi động Bin (từ v1.1 có thêm hoạt ảnh mở mắt)
+
+## v1.1: Giao diện và biểu cảm
+- [x] Giao diện chính mới: khuôn mặt, đồng hồ, gợi ý vuốt, chấm báo trang
+- [x] Bộ điều khiển biểu cảm `Face.h`: chớp mắt (có lúc chớp đôi), đảo mắt, thở nhẹ
+- [x] Biểu cảm: bình thường, cười, buồn, ngạc nhiên, trái tim, ngáp, buồn ngủ, ngủ (có chữ z bay lên)
+- [x] Phản ứng chạm: chạm thì cười và nhìn theo ngón tay, giữ thì hiện trái tim, chạm nhanh 4 lần thì ngạc nhiên, chạm khi đang ngủ thì giật mình
+- [x] Trang khuôn mặt toàn màn hình
+- [x] Vuốt ngang chuyển trang: Khuôn mặt ← Trang chính → Cài đặt
+- [x] Tự buồn ngủ, ngủ và giảm đèn nền khi không dùng, ngủ sớm hơn vào ban đêm
+- [x] Chỉ gửi vùng khuôn mặt khi có hoạt ảnh (vẽ lại từng phần), lưu sẵn nền trong PSRAM
+- [ ] Thử trên bo: độ mượt, thời gian phản hồi khi chạm, ngưỡng vuốt
+
+## v1.2: Tiện ích để bàn
+- [ ] Lịch âm dương
+- [ ] Thời tiết (Open-Meteo, không cần khóa API)
+- [ ] Báo thức, hẹn giờ
+- [ ] Pomodoro
+- [ ] Nhắc uống nước và nghỉ ngơi
+- [ ] Chế độ ban đêm (giảm sáng theo giờ)
+
+## v1.3: Quản lý thiết bị
+- [x] Trang quản lý trên điện thoại hoặc máy tính (PIN, 10 phút)
+- [x] Cấu hình Wi-Fi
+- [x] OTA có ký số, quay về bản trước nếu khởi động lỗi
+- [ ] Điều chỉnh âm lượng, độ sáng từ trang web
+- [ ] Đổi màu sắc và giao diện
+
+## v2.0: Trợ lý giọng nói
+Chạm để nói, nhận diện tiếng Việt, AI qua máy chủ, đọc câu trả lời, biểu cảm khi nghe, suy nghĩ và trả lời, điều khiển tiện ích bằng giọng nói.
+
+## v2.1: Trí nhớ và tính cách
+Gọi "Bin ơi", ghi nhớ khi được cho phép, tùy chỉnh tính cách và giọng, chủ động chào theo giờ, phản ứng theo ngữ cảnh, quản lý và xóa ký ức.
+
+## v3.0: Trợ lý máy tính
+CPU, GPU, RAM, nhiệt độ; âm lượng, nhạc, thông báo; phần mềm đi kèm trên Windows.
+
+## v3.1: Trợ lý máy in 3D
+Kết nối Bambu Lab nếu model và giao thức hỗ trợ; tiến độ, thời gian còn lại, nhiệt độ bàn và đầu phun, báo lỗi, đọc thông báo khi in xong.
+
+## v4.0: Hệ sinh thái
+Home Assistant, nhà thông minh, nhiều nhà cung cấp AI, kết hợp AI nội bộ và đám mây, kho giao diện và biểu cảm, tối ưu hiệu năng và độ ổn định.

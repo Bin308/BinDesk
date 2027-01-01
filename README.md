@@ -1,6 +1,6 @@
-# Bin Desk v1.0.0
+# Bin Desk v1.1.0
 
-Trợ lý để bàn tiếng Việt cho **LCDWIKI ES3C40P**, ESP32-S3 N16R8, màn hình 4 inch ST7796S, cảm ứng FT6336U. Bản này tập trung vào giao diện ngang, đồng hồ, kết nối và cập nhật. Trò chuyện AI chưa có trong v1.0.
+Trợ lý để bàn tiếng Việt cho **LCDWIKI ES3C40P**, ESP32-S3 N16R8, màn hình 4 inch ST7796S, cảm ứng FT6336U. Bản v1.1 thêm khuôn mặt biểu cảm (chớp mắt, đảo mắt, cười, buồn, ngạc nhiên, trái tim, ngáp, buồn ngủ, ngủ), phản ứng khi chạm và chuyển trang bằng thao tác vuốt. Trò chuyện AI chưa có. Xem [lộ trình](ROADMAP.md).
 
 ![Màn hình mẫu vẽ từ mã firmware với giờ minh họa](BinDesk.png)
 
@@ -14,13 +14,13 @@ Trợ lý để bàn tiếng Việt cho **LCDWIKI ES3C40P**, ESP32-S3 N16R8, mà
 
 ## Nâng cấp không dây
 
-Trên máy, chạm **Cập nhật**, mở địa chỉ Bin hiển thị bằng điện thoại cùng mạng. Nhập PIN và chọn gói **_OTA.bin**. Kiểm tra mã trên màn hình với **CONFIRM.txt** từ bản phát hành đáng tin cậy rồi chạm xác nhận. Giữ nguồn ổn định. Tệp USB gộp và gói OTA không thể dùng thay nhau.
+Trên máy, vuốt sang trang **Cài đặt** rồi chạm **Cập nhật**, mở địa chỉ Bin hiển thị bằng điện thoại cùng mạng. Nhập PIN và chọn gói **_OTA.bin**. Kiểm tra mã trên màn hình với **CONFIRM.txt** từ bản phát hành đáng tin cậy rồi chạm xác nhận. Giữ nguồn ổn định. Tệp USB gộp và gói OTA không thể dùng thay nhau.
 
 Bản v1.0 có OTA cục bộ. Chức năng kiểm tra bản mới qua Internet là tùy chọn cần cổng tải đã cấu hình và khóa đã ghép. Kho riêng tư vẫn cần đăng nhập nếu tải bằng trình duyệt. Không có token GitHub hoặc khóa ký riêng trong firmware.
 
 ## Phát triển
 
-- [firmware/BinDesk](firmware/BinDesk) chứa sketch Arduino, trình điều khiển, giao diện, máy chủ trên thiết bị và bảng phân vùng.
+- [firmware/BinDesk](firmware/BinDesk) chứa sketch Arduino, trình điều khiển, giao diện, máy chủ trên thiết bị và bảng phân vùng. [Face.h](firmware/BinDesk/Face.h) là bộ điều khiển biểu cảm, không phụ thuộc Arduino nên kiểm thử được trên máy tính.
 - [tools/build.py](tools/build.py) kiểm tra logic giao diện, biên dịch, tạo hai tệp và kiểm tra chữ ký. [Hướng dẫn biên dịch](DEVELOPMENT.md) có quy trình phát hành và cấu hình tùy chọn.
 - Phông Nunito Bold theo [SIL OFL](Nunito-OFL.txt). Thông số chân từ [LCDWIKI](https://www.lcdwiki.com/4.0inch_ESP32-S3_Display) và [sơ đồ ES3C40P](https://www.lcdwiki.com/res/ES3C40P/4.0inch_ESP32-S3_Display_Schematic.pdf).
 - Đã biên dịch cho ESP32-S3 và kiểm tra trên máy tính. Cần thử trên bo thật để xác nhận hướng hiển thị, cảm ứng, âm thanh, kết nối và rollback.
