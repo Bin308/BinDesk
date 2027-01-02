@@ -13,11 +13,14 @@
 #include <string.h>
 #include <time.h>
 #include "Sound.h"
-#include "VoiceProto.h"
+#include "Conversation.h"
 namespace Voice {
-enum class State : uint8_t { Idle, Listening, Thinking, Speaking, Done, Failed };
+enum class State : uint8_t { Idle, Listening, Thinking, Speaking, Done, Failed, Ended };
 std::atomic<State> state{State::Idle};
 std::atomic<bool> stopReq{false}, cancelReq{false}, cmdPending{false};
+// The UI can ring an alarm while a cancelled HTTPS request winds down.
+// Publish audio ownership before checking cancellation on the worker.
+std::atomic<bool> audioBusy{false};
 std::atomic<int> micLevel{0}, speakLevel{0}, recMs{0};
 std::atomic<uint8_t> replyExpr{0};
 char userText[257]{}, replyText[513]{}, cmdText[257]{}, error[96]{}, ttsNote[72]{}, errDetail[96]{};
@@ -25,13 +28,15 @@ char userText[257]{}, replyText[513]{}, cmdText[257]{}, error[96]{}, ttsNote[72]
 struct Job {
   Bin::AiSettings ai;
   char context[192];
+  int volume=0;
+  char *history=nullptr;
   char *longPrompt=nullptr; // PSRAM copy of up to 16 KB custom persona
-  ~Job(){if(longPrompt)free(longPrompt);}
+  ~Job(){free(longPrompt);free(history);}
 };
 
 inline bool readExact(esp_http_client_handle_t c,uint8_t *dst,size_t n){
   while(n){
-    if(cancelReq.load())return false;
+    if(cancelReq.load()||stopReq.load())return false;
     int got=esp_http_client_read(c,(char*)dst,int(n));
     if(got<=0)return false;
     dst+=got;n-=size_t(got);
@@ -41,7 +46,7 @@ inline bool readExact(esp_http_client_handle_t c,uint8_t *dst,size_t n){
 
 inline size_t readUpTo(esp_http_client_handle_t c,char *dst,size_t cap){
   size_t used=0;
-  while(used+1<cap&&!cancelReq.load()){
+  while(used+1<cap&&!cancelReq.load()&&!stopReq.load()){
     int got=esp_http_client_read(c,dst+used,int(cap-1-used));
     if(got<=0)break;
     used+=size_t(got);
@@ -52,19 +57,20 @@ inline size_t readUpTo(esp_http_client_handle_t c,char *dst,size_t cap){
 
 inline bool writeAll(esp_http_client_handle_t c,const char *src,size_t total){
   size_t sent=0;
-  while(sent<total&&!cancelReq.load()){
+  while(sent<total&&!cancelReq.load()&&!stopReq.load()){
     size_t chunk=min(size_t(4096),total-sent);
     int w=esp_http_client_write(c,src+sent,int(chunk));
     if(w<=0)return false;
     sent+=size_t(w);
   }
-  return !cancelReq.load();
+  return !cancelReq.load()&&!stopReq.load();
 }
 
-inline void playPcm(const int16_t *pcm,size_t totalSamples,uint32_t sampleRate=24000){
-  if(!totalSamples||Sound::volume<=0||!Sound::active)return;
+inline void playPcm(const int16_t *pcm,size_t totalSamples,uint32_t sampleRate,int scale){
+  if(!totalSamples||scale<=0)return;
+  audioBusy=true;
+  if(cancelReq.load()||stopReq.load()||!Sound::active){audioBusy=false;return;}
   int16_t out16[320]{},stereo[640]{};
-  int scale=Sound::volume;
   uint32_t rateStep=sampleRate/50;
   size_t chunkIn=(sampleRate==16000)?320:(sampleRate==24000)?300:size_t(min(uint32_t(480),max(uint32_t(160),rateStep)));
   digitalWrite(1,LOW);delay(15);
@@ -87,7 +93,7 @@ inline void playPcm(const int16_t *pcm,size_t totalSamples,uint32_t sampleRate=2
   memset(stereo,0,sizeof stereo);
   for(int i=0;i<3;i++){size_t w=0;i2s_channel_write(Sound::stream.txChan(),stereo,sizeof stereo,&w,60);}
   delay(50);digitalWrite(1,HIGH);
-  speakLevel=0;
+  speakLevel=0;audioBusy=false;
 }
 
 inline int geminiChatIdx=0;
@@ -102,10 +108,11 @@ inline uint32_t fnvHash(const char *s){
   return h;
 }
 inline void waitAbortable(int msTotal){
-  for(int w=0;w<msTotal&&!cancelReq.load();w+=50)delay(50);
+  for(int w=0;w<msTotal&&!cancelReq.load()&&!stopReq.load();w+=50)delay(50);
 }
 
 inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job){
+  uint64_t sentAt=esp_timer_get_time();
   if(!job.ai.token[0])return "Chưa nhập Gemini API key";
   if(time(nullptr)<1735689600)return "Bin chưa đồng bộ giờ, thử lại sau vài giây";
   uint32_t kh=fnvHash(job.ai.token);
@@ -116,7 +123,8 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
   size_t sysCap=customLen+1536;
   size_t escCap=sysCap*2+64;
   size_t b64Cap=((totalWav+2)/3)*4+16;
-  size_t reqCap=b64Cap+escCap+1024;
+  const char *previous=job.history?job.history:"";
+  size_t reqCap=b64Cap+escCap+strlen(previous)+1024;
   char *reqBuf=(char*)ps_malloc(reqCap);
   char *sysPrompt=(char*)ps_malloc(sysCap);
   char *escPrompt=(char*)ps_malloc(escCap);
@@ -129,8 +137,8 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
   free(sysPrompt);
   int headLen=snprintf(reqBuf,reqCap,
     "{\"systemInstruction\":{\"parts\":[{\"text\":\"%s\"}]},"
-    "\"contents\":[{\"role\":\"user\",\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/wav\",\"data\":\"",
-    escPrompt);
+    "\"contents\":[%s{\"role\":\"user\",\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/wav\",\"data\":\"",
+    escPrompt,previous);
   free(escPrompt);
   if(headLen<=0||size_t(headLen)>=reqCap){free(reqBuf);return "Lỗi tạo yêu cầu Gemini";}
   size_t pos=size_t(headLen);
@@ -213,7 +221,7 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
               userText[0]=replyText[0]=cmdText[0]=0;
               if(Bin::parseGeminiReply(resp,ex,userText,sizeof userText,replyText,sizeof replyText,cmdText,sizeof cmdText)){
                 replyExpr=uint8_t(ex);
-                if(cmdText[0])cmdPending=true;
+                if(cmdText[0]&&!Bin::endConversation(userText))cmdPending=true;
                 geminiChatIdx=idx;
                 ok=true;
               }else{err="Không đọc được câu trả lời Gemini";tryNext=true;}
@@ -232,12 +240,14 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
   }
   free(reqBuf);
   if(!ok)return err;
+  if(cancelReq.load()||Bin::endConversation(userText))return nullptr;
 
+  uint64_t repliedAt=esp_timer_get_time();
+  Serial.printf("Bin chat %lu ms\n",(unsigned long)((repliedAt-sentAt)/1000));
   // 2. Show reply immediately and fetch free Gemini TTS audio (WAV or raw 24 kHz PCM -> 16 kHz ES8311).
   state=State::Speaking;
-  if(Sound::volume<=0)strlcpy(ttsNote,"Loa đang tắt tiếng (âm lượng 0%)",sizeof ttsNote);
-  else if(!Sound::active)strlcpy(ttsNote,"Codec âm thanh chưa sẵn sàng",sizeof ttsNote);
-  if(Sound::volume>0&&Sound::active&&!cancelReq.load()&&replyText[0]){
+  if(job.volume<=0)strlcpy(ttsNote,"Loa đang tắt tiếng (âm lượng 0%)",sizeof ttsNote);
+  if(job.volume>0&&!cancelReq.load()&&!stopReq.load()&&replyText[0]){
     strlcpy(ttsNote,"Không tải được giọng đọc Gemini",sizeof ttsNote);
     char *escReply=(char*)ps_malloc(1024), *ttsReq=(char*)ps_malloc(1536);
     if(escReply&&ttsReq){
@@ -258,9 +268,9 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
         constexpr int ttsCount=int(sizeof(ttsModels)/sizeof(ttsModels[0]));
         if(deadTtsMask==((1u<<ttsCount)-1u))deadTtsMask=0;
         bool ttsDone=false;
-        for(int pass=0;pass<2&&!ttsDone&&!cancelReq.load();pass++){
+        for(int pass=0;pass<2&&!ttsDone&&!cancelReq.load()&&!stopReq.load();pass++){
           bool saw5xx=false, fatal=false;
-          for(int attempt=0;attempt<ttsCount&&!ttsDone&&!fatal&&!cancelReq.load();attempt++){
+          for(int attempt=0;attempt<ttsCount&&!ttsDone&&!fatal&&!cancelReq.load()&&!stopReq.load();attempt++){
             int idx=(geminiTtsIdx+attempt)%ttsCount;
             if(deadTtsMask&(1u<<idx))continue;
             char turl[160];
@@ -313,7 +323,8 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
                         size_t pcmOff=0,pcmBytes=0;uint32_t rate=24000;
                         if(Bin::extractPcmAudio(raw,rawBytes,pcmOff,pcmBytes,rate)&&pcmBytes>=600){
                           ttsNote[0]=0;geminiTtsIdx=idx;ttsDone=true;
-                          playPcm(reinterpret_cast<const int16_t*>(raw+pcmOff),pcmBytes/2,rate);
+                          Serial.printf("Bin TTS %lu ms\n",(unsigned long)((esp_timer_get_time()-repliedAt)/1000));
+                          playPcm(reinterpret_cast<const int16_t*>(raw+pcmOff),pcmBytes/2,rate,job.volume);
                         }else strlcpy(ttsNote,"Gemini không trả âm thanh hợp lệ",sizeof ttsNote);
                       }
                     }
@@ -339,77 +350,72 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
 
 inline void voiceTask(void *arg){
   Job *job=static_cast<Job*>(arg);
-  constexpr uint32_t maxSamples=16000*8; // 8 seconds max
+  constexpr uint32_t maxSamples=Bin::VoiceGate::maxSamples;
   constexpr size_t wavCap=44+maxSamples*2;
   uint8_t *wav=(uint8_t*)ps_malloc(wavCap);
   if(!wav){
     strlcpy(error,"Thiếu PSRAM thu âm",sizeof error);
-    delete job;state=State::Failed;vTaskDelete(nullptr);return;
+    delete job;audioBusy=false;state=State::Failed;vTaskDelete(nullptr);return;
   }
   // 1. Record from ES8311 microphone into PSRAM (Sound::begin is owned by the UI task to avoid Wire I2C races).
   if(!Sound::active){
+    audioBusy=false;
     free(wav);delete job;
     strlcpy(error,"Micro ES8311 chưa sẵn sàng",sizeof error);
     state=State::Failed;vTaskDelete(nullptr);return;
   }
   int16_t *pcm=reinterpret_cast<int16_t*>(wav+44);
-  int16_t raw[640]{}; // 320 stereo frames = 20 ms
-  uint32_t recorded=0;
-  int noiseFloor=350, speechMs=0, silentMs=0;
-  bool heardSpeech=false;
+  int16_t raw[Bin::VoiceGate::frame*2]{};
+  Bin::VoiceGate gate;
   micLevel=0;recMs=0;
-  // Drain stale I2S DMA buffers for 60 ms.
-  for(int i=0;i<3;i++){size_t got=0;i2s_channel_read(Sound::stream.rxChan(),raw,sizeof raw,&got,40);}
-  while(recorded<maxSamples&&!stopReq.load()&&!cancelReq.load()){
+  // Remove queued audio from the previous playback, without waiting for new frames.
+  for(int i=0;i<16&&!cancelReq.load();i++){
+    size_t n=0;
+    i2s_channel_read(Sound::stream.rxChan(),raw,sizeof raw,&n,0);
+    if(!n)break;
+  }
+  uint64_t began=esp_timer_get_time();
+  int misses=0;
+  while(!stopReq.load()&&!cancelReq.load()){
+    uint32_t elapsed=uint32_t((esp_timer_get_time()-began)/1000);
+    if(gate.expired(elapsed))break;
     size_t bytes=0;
-    if(i2s_channel_read(Sound::stream.rxChan(),raw,sizeof raw,&bytes,60)!=ESP_OK||bytes<4)continue;
-    uint32_t frames=uint32_t(bytes/4);
-    int peak=0;
-    for(uint32_t i=0;i<frames&&recorded<maxSamples;i++){
-      int16_t l=raw[2*i],r=raw[2*i+1];
-      int16_t s=(abs(int(l))>=abs(int(r)))?l:r;
-      pcm[recorded++]=s;
-      int a=abs(int(s));
-      if(a>peak)peak=a;
+    if(i2s_channel_read(Sound::stream.rxChan(),raw,sizeof raw,&bytes,60)!=ESP_OK||bytes!=sizeof raw){
+      if(++misses>=10)break;
+      delay(2);continue;
     }
-    int elapsed=int(recorded*1000ULL/16000ULL);
-    recMs=elapsed;
-    micLevel=min(100,int(24*log10f(1.f+peak)));
-    if(elapsed<=260){
-      noiseFloor=max(320,(noiseFloor*3+peak)/4);
-    }else{
-      int thresh=max(650,noiseFloor*2+240);
-      if(peak>=thresh){
-        speechMs+=20;silentMs=0;
-        if(speechMs>=180)heardSpeech=true;
-      }else{
-        silentMs+=20;
-        if(heardSpeech&&elapsed>=1100&&silentMs>=1400)break;
-      }
-    }
+    misses=0;
+    bool finished=gate.push(raw,pcm);
+    // Negative values count idle time, positive values count captured audio.
+    recMs=gate.heard?int(gate.used/16):-int(elapsed);
+    micLevel=min(100,int(24*log10f(1.f+gate.peak)));
+    if(finished)break;
   }
-  micLevel=0;
-  if(cancelReq.load()){
-    free(wav);delete job;state=State::Idle;vTaskDelete(nullptr);return;
-  }
-  if(recorded<4000){ // < 0.25s
+  audioBusy=false;micLevel=0;
+  unsigned recorded=gate.uploadSamples();
+  if(cancelReq.load()||!recorded||misses>=10){
     free(wav);delete job;
-    strlcpy(error,"Chưa nghe rõ giọng nói",sizeof error);
-    state=State::Failed;vTaskDelete(nullptr);return;
+    if(cancelReq.load())state=State::Idle;
+    else if(misses>=10){
+      strlcpy(error,"Không đọc được micro",sizeof error);
+      state=State::Failed;
+    }else state=State::Ended; // idle timeout, no network request
+    vTaskDelete(nullptr);return;
   }
   uint32_t pcmLen=recorded*2;
   Bin::writeWavHeader(wav,pcmLen,16000);
   size_t totalWav=44+pcmLen;
 
   // 2. Send WAV to Gemini Direct or custom AI server.
-  state=State::Thinking;
+  Serial.printf("Bin voice %u ms WAV\n",recorded/16);
   stopReq=false;
+  state=State::Thinking;
   if(!strcmp(job->ai.url,"gemini")){
     const char *gErr=runGeminiDirect(wav,totalWav,*job);
     if(wav)free(wav);
     delete job;
     if(cancelReq.load())state=State::Idle;
-    else if(!gErr)state=State::Done;
+    else if(!gErr)state=Bin::endConversation(userText)?State::Ended:State::Done;
     else{strlcpy(error,gErr,sizeof error);state=State::Failed;}
     vTaskDelete(nullptr);return;
   }
@@ -432,7 +438,7 @@ inline void voiceTask(void *arg){
     state=State::Failed;vTaskDelete(nullptr);return;
   }
   esp_http_client_set_header(c,"Content-Type","audio/wav");
-  esp_http_client_set_header(c,"User-Agent","BinDesk-Voice/2.0");
+  esp_http_client_set_header(c,"User-Agent","BinDesk-Voice/2.1");
   esp_http_client_set_header(c,"X-Bin-Persona",Bin::personaIds[job->ai.persona%Bin::personaCount]);
   esp_http_client_set_header(c,"X-Bin-Voice",Bin::voiceIds[job->ai.voice%Bin::voiceCount]);
   if(job->ai.token[0]){
@@ -484,14 +490,16 @@ inline void voiceTask(void *arg){
             err="Gián đoạn khi nhận câu trả lời";
           }else{
             replyExpr=uint8_t(hdr.expr);
-            if(hdr.cmdLen)cmdPending=true;
+            bool ending=Bin::endConversation(userText);
+            if(!ending&&hdr.cmdLen)cmdPending=true;
             ok=true;
-            state=State::Speaking;
+            if(!ending)state=State::Speaking;
             // 3. Stream 16kHz 16-bit mono PCM directly to ES8311 DAC.
-            if(hdr.pcmBytes>0&&Sound::volume>0&&Sound::active){
+            audioBusy=true;
+            if(!ending&&hdr.pcmBytes>0&&job->volume>0&&!cancelReq.load()&&!stopReq.load()&&Sound::active){
               int16_t mono[512]{},stereo[1024]{};
               uint32_t left=hdr.pcmBytes;
-              int scale=Sound::volume;
+              int scale=job->volume;
               digitalWrite(1,LOW);delay(15);
               while(left>0&&!stopReq.load()&&!cancelReq.load()){
                 uint32_t want=min(left,uint32_t(sizeof mono));
@@ -515,7 +523,7 @@ inline void voiceTask(void *arg){
               for(int i=0;i<3;i++){size_t w=0;i2s_channel_write(Sound::stream.txChan(),stereo,sizeof stereo,&w,60);}
               delay(50);digitalWrite(1,HIGH);
             }
-            speakLevel=0;
+            speakLevel=0;audioBusy=false;
           }
         }
       }
@@ -527,12 +535,12 @@ inline void voiceTask(void *arg){
   if(wav)free(wav);
   delete job;
   if(cancelReq.load()){state=State::Idle;}
-  else if(ok){state=State::Done;}
+  else if(ok){state=Bin::endConversation(userText)?State::Ended:State::Done;}
   else{strlcpy(error,err,sizeof error);state=State::Failed;}
   vTaskDelete(nullptr);
 }
 
-inline bool start(const Bin::AiSettings &ai,const char *longCustom,const char *context){
+inline bool start(const Bin::AiSettings &ai,const char *longCustom,const char *context,const Bin::VoiceSession &session){
   State st=state.load();
   if(st==State::Listening||st==State::Thinking||st==State::Speaking)return false;
   if(!Bin::aiConfigured(ai)){
@@ -545,28 +553,50 @@ inline bool start(const Bin::AiSettings &ai,const char *longCustom,const char *c
     state=State::Failed;return false;
   }
   job->ai=ai;
+  job->volume=Sound::volume;
+  if(session.count&&!strcmp(ai.url,"gemini")){
+    job->history=(char*)ps_malloc(Bin::VoiceSession::historyCap);
+    if(!job->history||!session.serialize(job->history,Bin::VoiceSession::historyCap)){
+      delete job;strlcpy(error,"Thiếu bộ nhớ hội thoại",sizeof error);
+      state=State::Failed;return false;
+    }
+  }
   if(longCustom&&longCustom[0]){
     size_t n=min(strlen(longCustom),Bin::maxPersonaBytes);
     job->longPrompt=(char*)ps_malloc(n+1);
-    if(job->longPrompt){memcpy(job->longPrompt,longCustom,n);job->longPrompt[n]=0;}
+    if(!job->longPrompt){
+      delete job;strlcpy(error,"Thiếu bộ nhớ tính cách",sizeof error);
+      state=State::Failed;return false;
+    }
+    memcpy(job->longPrompt,longCustom,n);job->longPrompt[n]=0;
   }
   strlcpy(job->context,context?context:"",sizeof job->context);
   stopReq=false;cancelReq=false;cmdPending=false;
   micLevel=0;speakLevel=0;recMs=0;
-  userText[0]=replyText[0]=cmdText[0]=error[0]=0;
+  userText[0]=replyText[0]=cmdText[0]=error[0]=ttsNote[0]=0;
+  audioBusy=true;
   state=State::Listening;
   if(xTaskCreate(voiceTask,"bin_voice",16384,job,2,nullptr)!=pdPASS){
-    delete job;state=State::Idle;return false;
+    delete job;audioBusy=false;strlcpy(error,"Thiếu bộ nhớ thu âm",sizeof error);
+    state=State::Failed;return false;
   }
   return true;
 }
-inline void stopEarly(){stopReq=true;}
+inline void stopEarly(){
+  State st=state.load();
+  if(st==State::Speaking||(st==State::Listening&&recMs.load()>0))stopReq=true;
+}
 inline void cancel(){cancelReq=true;stopReq=true;}
 inline bool active(){
   State st=state.load();
   return st==State::Listening||st==State::Thinking||st==State::Speaking;
 }
 inline void reset(){
-  if(!active()){state=State::Idle;error[0]=0;ttsNote[0]=0;}
+  if(!active()){
+    cancelReq=false;stopReq=false;
+    state=State::Idle;error[0]=0;ttsNote[0]=0;cmdPending=false;
+    memset(userText,0,sizeof userText);memset(replyText,0,sizeof replyText);
+    memset(cmdText,0,sizeof cmdText);
+  }
 }
 }
