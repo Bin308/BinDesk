@@ -32,7 +32,7 @@ with sync_playwright() as pw:
      if len(reads)==3:return self.answer(b"DESK\ttruncated")
      return self.answer(("DESK\tHuế\t16.4637\t107.5909\t1\t6\t3\t45\t60\t1\t20\t6\t8\n"
                          "DISP\t75\t30\t2\t1\tES3C40P\n"
-                         "AI\thttp://192.168.1.9:8787\t1\t1\t0\tLầy lội bạn thân").encode())
+                         "AI\thttp://192.168.1.9:8787\t1\t1\t0\tLầy lội bạn thân\ndòng thừa của bản xem trước cũ").encode())
     if self.path=="/prompt":
      if self.headers.get("X-Bin-Pin")!='012346':return self.answer(b"Wrong PIN",status=403)
      return self.answer("Dòng 1: Lầy lội\nDòng 2: Thích in 3D".encode())

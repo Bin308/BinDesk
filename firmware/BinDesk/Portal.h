@@ -41,7 +41,7 @@ void readSettings(){
     unsigned(desk.alarmMin),unsigned(desk.waterMins),unsigned(desk.restMins),int(desk.nightOn),
     unsigned(desk.nightStart),unsigned(desk.nightEnd),unsigned(desk.nightLight),brightness,
     unsigned(dev.volume),unsigned(dev.theme),unsigned(dev.homeStyle),info,
-    ai.url,ai.token[0]?1:0,unsigned(ai.persona),unsigned(ai.voice),ai.custom);
+    ai.url,ai.token[0]?1:0,unsigned(ai.persona),unsigned(ai.voice),"");
   complete(Result::Saved);
 }
 esp_err_t reply(httpd_req_t* r,const char *msg,const char *status="200 OK",bool html=false){
@@ -60,7 +60,12 @@ esp_err_t apply(httpd_req_t *r,Event event,const char *success){
   if(!accepting||action!=Event::Idle)
     return reply(r,"Chưa xác nhận được. Hãy tải lại cài đặt.","503 Service Unavailable");
   if(result==Result::Invalid)return reply(r,"Cài đặt không hợp lệ.","400 Bad Request");
-  if(result==Result::Failed)return reply(r,event==Event::Beep?"Không phát được âm thử.":"Không lưu được cài đặt.","500 Internal Server Error");
+  if(result==Result::Failed){
+    if(event==Event::Beep)return reply(r,"Không phát được âm thử.","500 Internal Server Error");
+    if(event==Event::PromptSet||event==Event::PromptGet)
+      return reply(r,"Không ghi được mô tả dài vào bộ nhớ Bin. Hãy khởi động lại Bin rồi thử lại.","500 Internal Server Error");
+    return reply(r,"Không lưu được cài đặt.","500 Internal Server Error");
+  }
   return reply(r,success);
 }
 bool receive(httpd_req_t *r,uint8_t* buf,size_t n){

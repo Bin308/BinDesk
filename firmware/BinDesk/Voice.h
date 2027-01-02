@@ -11,6 +11,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "Sound.h"
 #include "VoiceProto.h"
 namespace Voice {
@@ -19,7 +20,7 @@ std::atomic<State> state{State::Idle};
 std::atomic<bool> stopReq{false}, cancelReq{false}, cmdPending{false};
 std::atomic<int> micLevel{0}, speakLevel{0}, recMs{0};
 std::atomic<uint8_t> replyExpr{0};
-char userText[257]{}, replyText[513]{}, cmdText[257]{}, error[96]{};
+char userText[257]{}, replyText[513]{}, cmdText[257]{}, error[96]{}, ttsNote[72]{}, errDetail[96]{};
 
 struct Job {
   Bin::AiSettings ai;
@@ -87,6 +88,8 @@ inline void playPcm24k(const int16_t *pcm24,size_t totalSamples){
 
 inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job){
   if(!job.ai.token[0])return "Chưa nhập Gemini API key";
+  if(time(nullptr)<1735689600)return "Bin chưa đồng bộ giờ, thử lại sau vài giây";
+  ttsNote[0]=0;
   // 1. Build JSON request for gemini-2.5-flash in PSRAM (supports up to 16 KB persona).
   size_t customLen=job.longPrompt?strlen(job.longPrompt):strlen(job.ai.custom);
   size_t sysCap=customLen+1536;
@@ -132,16 +135,25 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
   esp_http_client_set_header(c,"x-goog-api-key",job.ai.token);
   const char *err="Không kết nối được Gemini";
   bool ok=false;
-  if(esp_http_client_open(c,int(pos))==ESP_OK){
+  esp_err_t openRc=esp_http_client_open(c,int(pos));
+  if(openRc!=ESP_OK){
+    snprintf(errDetail,sizeof errDetail,"Không kết nối được Gemini (%s)",esp_err_to_name(openRc));
+    err=errDetail;
+  }
+  if(openRc==ESP_OK){
     bool sent=writeAll(c,reqBuf,pos);
     free(reqBuf);reqBuf=nullptr;
+    if(!sent)err="Gửi âm thanh lên Gemini bị gián đoạn";
     if(sent){
       esp_http_client_fetch_headers(c);
       int status=esp_http_client_get_status_code(c);
-      if(status==400||status==401||status==403)err="Sai Gemini API key";
-      else if(status==429)err="Hết lượt Gemini miễn phí, thử lại sau";
-      else if(status!=200)err="Gemini phản hồi lỗi";
-      else{
+      Serial.printf("Gemini chat HTTP %d\n",status);
+      if(status==400||status==401||status==403){
+        snprintf(errDetail,sizeof errDetail,"Gemini từ chối khóa API (HTTP %d). Kiểm tra lại khóa",status);err=errDetail;
+      }else if(status==429)err="Hết lượt Gemini miễn phí, thử lại sau";
+      else if(status!=200){
+        snprintf(errDetail,sizeof errDetail,"Gemini phản hồi lỗi (HTTP %d)",status);err=errDetail;
+      }else{
         char *resp=(char*)ps_malloc(16384);
         if(!resp)err="Thiếu PSRAM đọc phản hồi";
         else{
@@ -165,7 +177,10 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
 
   // 2. Show reply immediately and fetch free Gemini TTS audio (24 kHz PCM -> 16 kHz ES8311).
   state=State::Speaking;
+  if(Sound::volume<=0)strlcpy(ttsNote,"Loa đang tắt tiếng (âm lượng 0%)",sizeof ttsNote);
+  else if(!Sound::active)strlcpy(ttsNote,"Codec âm thanh chưa sẵn sàng",sizeof ttsNote);
   if(Sound::volume>0&&Sound::active&&!cancelReq.load()&&replyText[0]){
+    strlcpy(ttsNote,"Không tải được giọng đọc Gemini",sizeof ttsNote);
     char *escReply=(char*)ps_malloc(1024), *ttsReq=(char*)ps_malloc(1536);
     if(escReply&&ttsReq){
       Bin::jsonEscape(replyText,escReply,1024);
@@ -190,7 +205,13 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
           if(esp_http_client_open(tc,reqLen)==ESP_OK){
             if(writeAll(tc,ttsReq,size_t(reqLen))){
               esp_http_client_fetch_headers(tc);
-              if(esp_http_client_get_status_code(tc)==200){
+              int ttsStatus=esp_http_client_get_status_code(tc);
+              Serial.printf("Gemini TTS HTTP %d\n",ttsStatus);
+              if(ttsStatus!=200){
+                if(ttsStatus==429)strlcpy(ttsNote,"Giọng đọc Gemini hết lượt miễn phí hôm nay",sizeof ttsNote);
+                else snprintf(ttsNote,sizeof ttsNote,"Giọng đọc Gemini lỗi (HTTP %d)",ttsStatus);
+              }
+              if(ttsStatus==200){
                 constexpr size_t ttsCap=1400*1024;
                 char *ttsBuf=(char*)ps_malloc(ttsCap);
                 if(ttsBuf){
@@ -202,7 +223,8 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
                     const char *end=strchr(start,'"');
                     if(end&&end>start){
                       size_t rawBytes=Bin::base64Decode(start,size_t(end-start),reinterpret_cast<uint8_t*>(ttsBuf),ttsCap);
-                      playPcm24k(reinterpret_cast<const int16_t*>(ttsBuf),rawBytes/2);
+                      if(rawBytes>=600){ttsNote[0]=0;playPcm24k(reinterpret_cast<const int16_t*>(ttsBuf),rawBytes/2);}
+                      else strlcpy(ttsNote,"Gemini không trả âm thanh",sizeof ttsNote);
                     }
                   }
                   free(ttsBuf);
@@ -448,5 +470,8 @@ inline void cancel(){cancelReq=true;stopReq=true;}
 inline bool active(){
   State st=state.load();
   return st==State::Listening||st==State::Thinking||st==State::Speaking;
+}
+inline void reset(){
+  if(!active()){state=State::Idle;error[0]=0;ttsNote[0]=0;}
 }
 }

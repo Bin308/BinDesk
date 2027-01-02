@@ -38,7 +38,7 @@ struct Ui {
   Page page=Page::Boot;
   char ip[24]="", ap[22]="",password[18]="",pin[12]="",clock[8]="--:--",date[40]="Chưa đặt giờ",
        lunar[48]="",status[72]="Chưa kết nối",notice[112]="",details[100]="",digest[24]="",version[24]="",
-       latest[20]="",alertTitle[64]="",alertSub[72]="",voiceReply[513]="",voiceUser[257]="";
+       latest[20]="",alertTitle[64]="",alertSub[72]="",voiceReply[513]="",voiceUser[257]="",voiceNote[72]="";
   bool online=false,apOpen=false,web=false,touchOk=false,nvs=false,codec=false,flipped=false,paired=false,
        nightActive=false,alertIsAlarm=false,weatherBusy=false,weatherFailed=false;
   int wifiCount=0,brightness=65,step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0,shift=0,toolTab=0,
@@ -429,15 +429,16 @@ struct Ui {
         }else if(voiceMode==5){
           wrapTxt(240,178,444,2,24,voiceReply[0]?voiceReply:"Không kết nối được AI",font18,pink);
           txt(240,228,"Cài đặt > Wi-Fi > Trợ lý AI để nhập khóa Gemini",font15,muted);
-          button(16,252,290,"Thử lại",true);button(318,252,146,"Về");
+          button(16,252,290,aiConfigured(ai)?"Thử lại":"Mở cài đặt AI",true);button(318,252,146,"Về");
         }else if(voiceMode==4){
           wrapTxt(240,174,444,3,23,voiceReply[0]?voiceReply:"Xong rồi nhé!",font18,softWhite);
+          if(voiceNote[0])txt(240,232,voiceNote,font15,pink);
           button(16,252,290,"Nói tiếp",true);button(318,252,146,"Về");
         }else{
           txt(240,182,aiConfigured(ai)?"Chạm Nói chuyện để trò chuyện":"Chưa nhập khóa Gemini API",font18,lavender);
           snprintf(b,sizeof b,"Vai trò: %s · %s",personaNames[ai.persona%personaCount],voiceNames[ai.voice%voiceCount]);
           txt(240,214,b,font15,muted);
-          button(16,252,290,"Nói chuyện",true);button(318,252,146,"Về");
+          button(16,252,290,aiConfigured(ai)?"Nói chuyện":"Mở cài đặt AI",true);button(318,252,146,"Về");
         }
         break;
       }
@@ -469,7 +470,7 @@ struct Ui {
         char updSub[28];
         if(latest[0])snprintf(updSub,sizeof updSub,"Có %s",latest);
         else snprintf(updSub,sizeof updSub,"%s",online?"Từ GitHub":"Cần Wi-Fi");
-        const char *subs[]={online?"Đã kết nối":"Chưa kết nối",updSub,"Nước · Nghỉ · Đêm",
+        const char *subs[]={"Khóa AI · Mô tả",updSub,"Nước · Nghỉ · Đêm",
                             palette(dev.theme).name,"Loa · Mic · Xả ảnh",flipped?"Đã xoay":"Mặc định"};
         for(int i=0;i<6;i++){
           int x=16+(i%3)*152,y=menuTop+(i/3)*100;

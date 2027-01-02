@@ -284,24 +284,30 @@ el('saveAi').onclick=()=>{
  }catch(e){message(e.message)}
 };
 function fillSettings(text){
- const lines=text.split('\n'),f=lines[0].split('\t'),d=(lines[1]||'').split('\t');
+ const lines=text.split('\n');
+ const pick=p=>lines.find(l=>l.startsWith(p+'\t'))||'';
+ const f=pick('DESK').split('\t'),d=pick('DISP').split('\t');
  const limits=[[0,1],[0,23],[0,59],[0,180],[0,180],[0,1],[0,23],[0,23],[5,50],[10,100],[0,100],[0,4],[0,2]];
- if((lines.length!==2&&lines.length!==3)||f.length!==13||d.length!==6||f[0]!=='DESK'||d[0]!=='DISP'||
+ if(f.length!==13||d.length!==6||f[0]!=='DESK'||d[0]!=='DISP'||
     [...f.slice(4),...d.slice(1,5)].some((v,i)=>!/^\d+$/.test(v)||+v<limits[i][0]||+v>limits[i][1]))throw Error();
- let aiBase=null,aiHasTok=false;
- if(lines.length===3){
-  const a=lines[2].split('\t');
-  if(a.length!==6||a[0]!=='AI'||!/^[01]$/.test(a[2])||!/^[0-4]$/.test(a[3])||!/^[01]$/.test(a[4]))throw Error();
+ // The AI block is optional and never blocks the other settings from loading.
+ let aiBase=['','','0','0',''],aiHasTok=false;
+ const a=pick('AI').split('\t');
+ if(a.length>=6&&/^[01]$/.test(a[2])&&/^[0-4]$/.test(a[3])&&/^[01]$/.test(a[4])){
   const isSrv=a[1].startsWith('http://')||a[1].startsWith('https://');
   el('aiMode').value=isSrv?'server':'gemini';
   el('aiUrl').value=isSrv?a[1]:'';
-  syncAiMode();
   el('aiTok').value='';
-  aiHasTok=a[2]==='1';el('aiTokNote').textContent=aiHasTok?'Đã lưu mã':'Chưa đặt';
-  el('aiPersona').value=a[3];el('aiVoice').value=a[4];el('aiCustom').value=a[5];
-  syncAiCount();
+  aiHasTok=a[2]==='1';
+  el('aiPersona').value=a[3];el('aiVoice').value=a[4];
   aiBase=[a[1],'',a[3],a[4],''];
+ }else{
+  el('aiMode').value='gemini';el('aiUrl').value='';el('aiTok').value='';
+  el('aiPersona').value='0';el('aiVoice').value='0';
  }
+ syncAiMode();
+ el('aiTokNote').textContent=aiHasTok?'Đã lưu mã':'Chưa đặt';
+ el('aiCustom').value='';syncAiCount();
  el('city').value=f[1];el('lat').value=f[2];el('lon').value=f[3];
  const match=[...el('citySel').options].find(o=>{
   const [city,lat,lon]=o.value.split('|');
@@ -320,7 +326,7 @@ function fillSettings(text){
  baseline={desk:deskValues(),display:displayValues(),ai:aiBase,aiHasTok,prompt:el('aiCustom').value};
  el('foot').textContent='Bin Desk · '+d[5];
  el('deskFields').disabled=el('displayFields').disabled=false;
- el('aiFields').disabled=!aiBase
+ el('aiFields').disabled=false
 }
 async function loadSettings(){
  const pin=el('code').value,req=loading=new AbortController(),status=el('settingsNote');

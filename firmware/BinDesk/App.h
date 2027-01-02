@@ -62,16 +62,33 @@ bool saveAi(){
   }
   Portal::ai=ui.ai;return true;
 }
+bool mountPrompt(){
+  if(fsOk)return true;
+  fsOk=SPIFFS.begin(true);
+  if(!fsOk){SPIFFS.format();fsOk=SPIFFS.begin(true);}
+  if(fsOk&&customPrompt&&SPIFFS.exists("/persona.txt")){
+    File f=SPIFFS.open("/persona.txt",FILE_READ);
+    if(f){
+      size_t n=f.readBytes(customPrompt,Bin::maxPersonaBytes);
+      customPrompt[n]=0;
+      f.close();
+    }
+  }else if(customPrompt&&!customPrompt[0]&&ui.ai.custom[0]){
+    strlcpy(customPrompt,ui.ai.custom,Bin::maxPersonaBytes+1);
+  }
+  return fsOk;
+}
 bool savePrompt(const char *src){
-  if(!customPrompt||!fsOk)return false;
+  if(!customPrompt||!mountPrompt())return false;
   size_t len=Bin::sanitizePersona(src,customPrompt,Bin::maxPersonaBytes+1);
   File f=SPIFFS.open("/persona.txt",FILE_WRITE);
   if(!f)return false;
   size_t w=len?f.write(reinterpret_cast<const uint8_t*>(customPrompt),len):0;
   f.close();
   if(w!=len)return false;
-  // Keep a short preview in ui.ai.custom for rollback compatibility.
+  // Keep a single-line preview in ui.ai.custom (server mode fallback, rollback compatible).
   strlcpy(ui.ai.custom,customPrompt,sizeof ui.ai.custom);
+  for(char *p=ui.ai.custom;*p;++p)if(*p=='\n'||*p=='\t')*p=' ';
   return true;
 }
 void buildAiContext(char *out,size_t n){
@@ -301,7 +318,8 @@ void openVoice(bool autoListen){
   if(!ui.online){notify("Cần kết nối Wi-Fi","Mở Cài đặt > Wi-Fi để nối mạng",4);return;}
   if(ui.web)closeWeb();
   to(Page::Voice);
-  ui.voiceReply[0]=ui.voiceUser[0]=0;
+  Voice::reset();
+  ui.voiceReply[0]=ui.voiceUser[0]=ui.voiceNote[0]=0;
   ui.voiceLevel=0;ui.voiceSec=0;ui.voiceTick=0;
   if(!Bin::aiConfigured(ui.ai)){
     ui.voiceMode=0;ui.pose=Bin::Pose();paint=true;return;
@@ -347,6 +365,7 @@ void tap(int x,int y){
       }else if(ui.voiceMode==3){
         Voice::stopEarly();
       }else{
+        if(!Bin::aiConfigured(ui.ai)){portal(false);return;}
         if(x<312)openVoice(true);
         else home();
       }
@@ -748,19 +767,6 @@ void begin(){
     Bin::clampAi(ui.ai);
     Portal::ai=ui.ai;
   }
-  fsOk=SPIFFS.begin(true);
-  if(fsOk&&customPrompt){
-    if(SPIFFS.exists("/persona.txt")){
-      File f=SPIFFS.open("/persona.txt",FILE_READ);
-      if(f){
-        size_t n=f.readBytes(customPrompt,Bin::maxPersonaBytes);
-        customPrompt[n]=0;
-        f.close();
-      }
-    }else if(ui.ai.custom[0]){
-      strlcpy(customPrompt,ui.ai.custom,Bin::maxPersonaBytes+1);
-    }
-  }
   ui.pose.open=0;draw();Panel::brightness(ui.brightness);
   ui.touchOk=Panel::initTouch();WiFi.persistent(false);WiFi.setHostname("bin");
   started=ms();checkAt=started+6500;retryAt=started+2200;
@@ -768,6 +774,7 @@ void begin(){
   // Bin wakes up: open the eyes, then smile.
   for(int k=0;k<=100;k+=20){ui.pose.open=k;ui.draw();Panel::show(ui.g.buf,ui.flipped,120,360);delay(35);}
   delay(260);ui.pose=Bin::Pose();ui.pose.expr=Expr::Happy;draw();delay(380);
+  mountPrompt();
   ui.pose=Bin::Pose();mind.start(ms(),esp_random());
   if(saved.ssid[0]){connect(saved.ssid,saved.pass);to(Page::Home);}
   else portal(true);
@@ -819,6 +826,7 @@ void tick(){
       if(mode==3||mode==4){
         strlcpy(ui.voiceReply,Voice::replyText,sizeof ui.voiceReply);
         strlcpy(ui.voiceUser,Voice::userText,sizeof ui.voiceUser);
+        strlcpy(ui.voiceNote,Voice::ttsNote,sizeof ui.voiceNote);
         ui.pose=Bin::Pose();
         uint8_t re=Voice::replyExpr.load();
         ui.pose.expr=re<=uint8_t(Expr::Sleep)?Expr(re):Expr::Happy;
