@@ -169,16 +169,17 @@ static void testGeminiLive(){
   assert(r.next(out)==1&&out.opcode==OP_CLOSE&&out.closeCode==1008&&!strcmp(reinterpret_cast<const char*>(out.data),"bad!"));
   assert(r.next(out)==0);
 
-  // 2. Gemini Live setup, audio chunk, audioStreamEnd, toolResponse builders
+  // 2. Gemini Live setup, audio chunk, audioStreamEnd, toolResponse builders + 6 voices + softGain limiter
   AiSettings ai;
-  char livePatch[]="gemini-live\tAIzaLiveKey\t1\t1\t";
-  assert(patchAi(livePatch,ai)&&!strcmp(ai.url,"gemini-live")&&isGeminiUrl(ai.url)&&aiConfigured(ai));
+  char livePatch[]="gemini-live\tAIzaLiveKey\t1\t2\t";
+  assert(patchAi(livePatch,ai)&&!strcmp(ai.url,"gemini-live")&&isGeminiUrl(ai.url)&&aiConfigured(ai)&&ai.voice==2);
   std::vector<char> setup(8192),sys(2048),esc(4096);
   size_t slen=buildLiveSetup("gemini-live-1",ai,"Lầy lội \"vui tính\"\nthích in 3D","Gio 18:00",
                              setup.data(),setup.size(),sys.data(),sys.size(),esc.data(),esc.size());
-  assert(slen>200&&strstr(setup.data(),"models/gemini-live-1")&&strstr(setup.data(),"\"voiceName\":\"Puck\"")
+  assert(slen>200&&strstr(setup.data(),"models/gemini-live-1")&&strstr(setup.data(),"\"voiceName\":\"Fenrir\"")
          &&strstr(setup.data(),"\"bin_cmd\"")&&strstr(setup.data(),"\"outputAudioTranscription\"")
          &&strstr(setup.data(),"\"automaticActivityDetection\":{\"disabled\":true}"));
+  assert(softGain(10000)==15000&&softGain(-10000)==-15000&&softGain(32000)==27000&&softGain(-32768)>=-30000);
   uint8_t rawPcm[6]={1,2,3,4,5,6};
   char jbuf[512]{};
   assert(buildActivityStart(jbuf,sizeof jbuf)>0&&strstr(jbuf,"\"activityStart\":{}"));

@@ -82,10 +82,8 @@ inline void playPcm(const int16_t *pcm,size_t totalSamples,uint32_t sampleRate,i
     if(!n16)continue;
     int peak=0;
     for(size_t i=0;i<n16;i++){
-      // Hardware ES8311 DAC reg 0x32 handles user volume; apply +5 dB speech makeup gain cleanly.
-      int32_t v=(int32_t(out16[i])*9)/5;
-      if(v>32767)v=32767;else if(v<-32768)v=-32768;
-      stereo[2*i]=stereo[2*i+1]=int16_t(v);
+      int16_t v=Bin::softGain(out16[i]);
+      stereo[2*i]=stereo[2*i+1]=v;
       int a=abs(int(v));if(a>peak)peak=a;
     }
     speakLevel=min(100,peak/180);
@@ -256,7 +254,7 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
     char *escReply=(char*)ps_malloc(1024), *ttsReq=(char*)ps_malloc(1536);
     if(escReply&&ttsReq){
       Bin::jsonEscape(replyText,escReply,1024);
-      const char *vName=(job.ai.voice==1)?"Puck":"Kore";
+      const char *vName=Bin::geminiVoiceNames[job.ai.voice%Bin::voiceCount];
       int reqLen=snprintf(ttsReq,1536,
         "{\"contents\":[{\"parts\":[{\"text\":\"%s\"}]}],"
         "\"generationConfig\":{\"responseModalities\":[\"AUDIO\"],"
@@ -352,38 +350,110 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
   return nullptr;
 }
 
-inline void playLivePcmChunk(const int16_t *in24,size_t n24,int scale,
-                             int16_t rem[3],size_t &remCount){
-  if(!n24||scale<=0||!Sound::active)return;
-  int16_t blk[303]{}, out16[202]{}, stereo[404]{};
-  size_t off=0;
-  while(off<n24&&!stopReq.load()&&!cancelReq.load()){
-    size_t copy=min(size_t(300)-remCount,n24-off);
-    if(remCount)memcpy(blk,rem,remCount*sizeof(int16_t));
-    memcpy(blk+remCount,in24+off,copy*sizeof(int16_t));
-    off+=copy;
-    size_t total=remCount+copy;
-    size_t usable=(total/3)*3;
-    remCount=total-usable;
-    if(remCount)memcpy(rem,blk+usable,remCount*sizeof(int16_t));
-    if(!usable)continue;
-    size_t n16=Bin::resample24kTo16k(blk,usable,out16,202);
-    int peak=0;
-    for(size_t i=0;i<n16;i++){
-      // Hardware ES8311 DAC reg 0x32 handles user volume; apply +5 dB speech makeup gain cleanly.
-      int32_t v=(int32_t(out16[i])*9)/5;
-      if(v>32767)v=32767;else if(v<-32768)v=-32768;
-      stereo[2*i]=stereo[2*i+1]=int16_t(v);
-      int a=abs(int(v));if(a>peak)peak=a;
-    }
-    speakLevel=min(100,peak/180);
-    size_t written=0;
-    if(i2s_channel_write(Sound::stream.txChan(),stereo,n16*4,&written,150)!=ESP_OK)break;
+// Lock-free PSRAM SPSC ring buffer (256 KB = ~5.3 s @ 24 kHz 16-bit mono PCM)
+// decouples WebSocket TLS/JSON reads from continuous ES8311 I2S DMA playback.
+struct LiveAudioRing {
+  static constexpr size_t cap=256*1024;
+  static constexpr size_t mask=cap-1;
+  static constexpr size_t prebufBytes=14400; // 300 ms jitter cushion
+  uint8_t *buf=nullptr;
+  std::atomic<size_t> head{0}, tail{0};
+  std::atomic<bool> producerDone{false}, consumerDone{true}, stopNow{false};
+
+  void reset(){
+    head.store(0,std::memory_order_relaxed);
+    tail.store(0,std::memory_order_relaxed);
+    producerDone.store(false,std::memory_order_relaxed);
+    consumerDone.store(false,std::memory_order_relaxed);
+    stopNow.store(false,std::memory_order_relaxed);
   }
+  size_t avail() const { return head.load(std::memory_order_acquire)-tail.load(std::memory_order_acquire); }
+  size_t freeSpace() const { return cap-avail(); }
+  void pushWait(const uint8_t *src,size_t n){
+    size_t off=0;
+    while(off<n&&!cancelReq.load()&&!stopReq.load()&&!stopNow.load()){
+      size_t f=freeSpace();
+      if(!f){vTaskDelay(pdMS_TO_TICKS(4));continue;}
+      size_t take=min(f,n-off);
+      size_t h=head.load(std::memory_order_relaxed)&mask;
+      size_t first=min(take,cap-h);
+      memcpy(buf+h,src+off,first);
+      if(take>first)memcpy(buf,src+off+first,take-first);
+      head.fetch_add(take,std::memory_order_release);
+      off+=take;
+    }
+  }
+  size_t pop(uint8_t *dst,size_t maxBytes){
+    size_t a=avail();
+    size_t take=min(a,maxBytes)&~size_t(1);
+    if(!take)return 0;
+    size_t t=tail.load(std::memory_order_relaxed)&mask;
+    size_t first=min(take,cap-t);
+    memcpy(dst,buf+t,first);
+    if(take>first)memcpy(dst+first,buf,take-first);
+    tail.fetch_add(take,std::memory_order_release);
+    return take;
+  }
+};
+
+inline void livePlayTask(void *arg){
+  auto *ring=static_cast<LiveAudioRing*>(arg);
+  // Pre-buffer 300 ms (or until short turn ends) so Wi-Fi/TLS jitter never starves I2S DMA.
+  while(!cancelReq.load()&&!stopReq.load()&&!ring->stopNow.load()){
+    if(ring->avail()>=LiveAudioRing::prebufBytes||ring->producerDone.load())break;
+    vTaskDelay(pdMS_TO_TICKS(5));
+  }
+  audioBusy=true;
+  if(cancelReq.load()||stopReq.load()||ring->stopNow.load()||!Sound::active||ring->avail()<2){
+    audioBusy=false;
+    ring->consumerDone.store(true,std::memory_order_release);
+    vTaskDelete(nullptr);return;
+  }
+  state=State::Speaking;
+  digitalWrite(1,LOW);delay(15);
+
+  int16_t raw24[300]{}, blk[303]{}, out16[202]{}, stereo[404]{}, rem[3]{};
+  size_t remCount=0;
+  while(!cancelReq.load()&&!stopReq.load()&&!ring->stopNow.load()){
+    size_t got=ring->pop(reinterpret_cast<uint8_t*>(raw24),sizeof raw24);
+    if(got>=2){
+      size_t n24=got/2;
+      if(remCount)memcpy(blk,rem,remCount*sizeof(int16_t));
+      memcpy(blk+remCount,raw24,n24*sizeof(int16_t));
+      size_t total=remCount+n24;
+      size_t usable=(total/3)*3;
+      remCount=total-usable;
+      if(remCount)memcpy(rem,blk+usable,remCount*sizeof(int16_t));
+      if(!usable)continue;
+      size_t n16=Bin::resample24kTo16k(blk,usable,out16,202);
+      int peak=0;
+      for(size_t i=0;i<n16;i++){
+        int16_t v=Bin::softGain(out16[i]);
+        stereo[2*i]=stereo[2*i+1]=v;
+        int a=abs(int(v));if(a>peak)peak=a;
+      }
+      speakLevel=min(100,peak/180);
+      size_t written=0;
+      if(i2s_channel_write(Sound::stream.txChan(),stereo,n16*4,&written,150)!=ESP_OK)break;
+    }else if(ring->producerDone.load()){
+      break;
+    }else{
+      // Smooth silence frame during brief network hiccup prevents DMA pop/repeat.
+      memset(stereo,0,320*sizeof(int16_t));
+      speakLevel=0;
+      size_t w=0;i2s_channel_write(Sound::stream.txChan(),stereo,320*sizeof(int16_t),&w,40);
+    }
+  }
+  memset(stereo,0,sizeof stereo);
+  for(int i=0;i<3;i++){size_t w=0;i2s_channel_write(Sound::stream.txChan(),stereo,320*sizeof(int16_t),&w,60);}
+  delay(45);digitalWrite(1,HIGH);
+  speakLevel=0;audioBusy=false;
+  ring->consumerDone.store(true,std::memory_order_release);
+  vTaskDelete(nullptr);
 }
 
 // Persistent real-time WebSocket session for Gemini Live (BidiGenerateContent).
-// Streams 16 kHz mic PCM up as you speak and plays 24 kHz PCM chunks as they arrive.
+// Streams 16 kHz mic PCM up as you speak and buffers 24 kHz PCM chunks into a smooth playback task.
 inline const char *runGeminiLive(const Job &job){
   if(!job.ai.token[0])return "Chưa nhập Gemini API key";
   if(time(nullptr)<1735689600)return "Bin chưa đồng bộ giờ, thử lại sau vài giây";
@@ -396,10 +466,13 @@ inline const char *runGeminiLive(const Job &job){
   int16_t *pcmIn=(int16_t*)ps_malloc(pcmInBytes);
   uint8_t *pcmOut=(uint8_t*)ps_malloc(pcmOutCap);
   char *chunkJson=(char*)ps_malloc(chunkJsonCap);
-  if(!pcmIn||!pcmOut||!chunkJson){
-    free(pcmIn);free(pcmOut);free(chunkJson);
+  uint8_t *ringBuf=(uint8_t*)ps_malloc(LiveAudioRing::cap);
+  if(!pcmIn||!pcmOut||!chunkJson||!ringBuf){
+    free(pcmIn);free(pcmOut);free(chunkJson);free(ringBuf);
     return "Thiếu PSRAM chạy Gemini Live";
   }
+  LiveAudioRing ring;
+  ring.buf=ringBuf;
 
   LiveWs::Client ws;
   static const char *liveModels[]={
@@ -481,7 +554,7 @@ inline const char *runGeminiLive(const Job &job){
   }
 
   if(!connected){
-    free(pcmIn);free(pcmOut);free(chunkJson);
+    free(pcmIn);free(pcmOut);free(chunkJson);free(ringBuf);
     return cancelReq.load()?nullptr:err;
   }
 
@@ -583,15 +656,14 @@ inline const char *runGeminiLive(const Job &job){
     size_t endLen=Bin::Live::buildActivityEnd(chunkJson,chunkJsonCap);
     if(!endLen||!ws.sendText(chunkJson,endLen,cancelReq)){sessionAlive=false;break;}
 
-    // Phase B: Receive streaming audio chunks, live subtitles, and bin_cmd tool calls.
+    // Phase B: Receive streaming audio chunks into jitter ring buffer, live subtitles, and bin_cmd tool calls.
     stopReq=false;
     replyText[0]=cmdText[0]=ttsNote[0]=0;
     replyExpr=uint8_t(Bin::Expr::Happy);
     state=State::Thinking;
     uint64_t endSpeechAt=esp_timer_get_time();
     uint64_t lastRxAt=endSpeechAt;
-    bool ampOn=false, gotAudio=false, turnDone=false;
-    int16_t rem[3]{}; size_t remCount=0;
+    bool playStarted=false, gotAudio=false, turnDone=false;
     if(job.volume<=0)strlcpy(ttsNote,"Loa đang tắt tiếng (âm lượng 0%)",sizeof ttsNote);
 
     while(!turnDone&&!cancelReq.load()){
@@ -603,7 +675,7 @@ inline const char *runGeminiLive(const Job &job){
           if(!stopReq.load())sessionAlive=false;
           break;
         }
-        vTaskDelay(pdMS_TO_TICKS(4));
+        vTaskDelay(pdMS_TO_TICKS(3));
         continue;
       }
       lastRxAt=esp_timer_get_time();
@@ -625,32 +697,30 @@ inline const char *runGeminiLive(const Job &job){
       }
 
       if(ev.pcmBytes>=2&&!stopReq.load()&&!cancelReq.load()&&job.volume>0){
-        if(!ampOn){
-          audioBusy=true;
-          if(cancelReq.load()||!Sound::active){audioBusy=false;break;}
-          state=State::Speaking;
-          digitalWrite(1,LOW);delay(15);
-          ampOn=true;
+        if(!playStarted){
+          ring.reset();
+          ring.pushWait(pcmOut,ev.pcmBytes);
+          if(xTaskCreate(livePlayTask,"bin_play",6144,&ring,3,nullptr)==pdPASS){
+            playStarted=true;
+          }else{
+            ring.consumerDone.store(true,std::memory_order_release);
+          }
           if(!gotAudio){
             gotAudio=true;
             Serial.printf("Bin Live first audio %lu ms\n",
               (unsigned long)((esp_timer_get_time()-endSpeechAt)/1000));
           }
-        }
-        playLivePcmChunk(reinterpret_cast<const int16_t*>(pcmOut),ev.pcmBytes/2,job.volume,rem,remCount);
-        if(stopReq.load()&&ampOn){
-          int16_t z[320]{};
-          for(int i=0;i<2;i++){size_t w=0;i2s_channel_write(Sound::stream.txChan(),z,sizeof z,&w,40);}
-          delay(35);digitalWrite(1,HIGH);ampOn=false;speakLevel=0;audioBusy=false;
+        }else{
+          ring.pushWait(pcmOut,ev.pcmBytes);
         }
       }
       if(ev.turnComplete||ev.interrupted)turnDone=true;
     }
 
-    if(ampOn){
-      int16_t z[320]{};
-      for(int i=0;i<3;i++){size_t w=0;i2s_channel_write(Sound::stream.txChan(),z,sizeof z,&w,60);}
-      delay(45);digitalWrite(1,HIGH);ampOn=false;
+    if(playStarted){
+      ring.producerDone.store(true,std::memory_order_release);
+      if(cancelReq.load()||stopReq.load())ring.stopNow.store(true,std::memory_order_release);
+      while(!ring.consumerDone.load(std::memory_order_acquire))vTaskDelay(pdMS_TO_TICKS(5));
     }
     speakLevel=0;audioBusy=false;
     if(cancelReq.load())break;
@@ -663,7 +733,7 @@ inline const char *runGeminiLive(const Job &job){
   }
 
   ws.close(!cancelReq.load());
-  free(pcmIn);free(pcmOut);free(chunkJson);
+  free(pcmIn);free(pcmOut);free(chunkJson);free(ringBuf);
   return retErr;
 }
 
@@ -844,9 +914,8 @@ inline void voiceTask(void *arg){
                 uint32_t samples=want/2;
                 int peak=0;
                 for(uint32_t i=0;i<samples;i++){
-                  int32_t v=(int32_t(mono[i])*9)/5;
-                  if(v>32767)v=32767;else if(v<-32768)v=-32768;
-                  stereo[2*i]=stereo[2*i+1]=int16_t(v);
+                  int16_t v=Bin::softGain(mono[i]);
+                  stereo[2*i]=stereo[2*i+1]=v;
                   int a=abs(int(v));if(a>peak)peak=a;
                 }
                 speakLevel=min(100,peak/180);

@@ -12,9 +12,23 @@ namespace Bin {
 constexpr int personaCount=5;
 constexpr const char *personaNames[personaCount]={"Ngoan hiền","Lầy lội","Trợ lý gọn","Động viên","Tùy chỉnh"};
 constexpr const char *personaIds[personaCount]={"ngoan","lay","gon","dongvien","custom"};
-constexpr int voiceCount=2;
-constexpr const char *voiceNames[voiceCount]={"Nữ (Hoài My)","Nam (Nam Minh)"};
-constexpr const char *voiceIds[voiceCount]={"female","male"};
+constexpr int voiceCount=6;
+constexpr const char *voiceNames[voiceCount]={
+  "Nữ rõ (Kore)","Nam lầy (Puck)","Nam tăng động (Fenrir)",
+  "Nữ nhí nhảnh (Leda)","Nữ vui tươi (Aoede)","Nữ biểu cảm (Zephyr)"
+};
+constexpr const char *voiceIds[voiceCount]={"female","male","male","female","female","female"};
+constexpr const char *geminiVoiceNames[voiceCount]={"Kore","Puck","Fenrir","Leda","Aoede","Zephyr"};
+
+// Smooth soft-knee makeup gain (+3.5 dB for speech, soft saturation ceiling at +/-30000 to prevent harsh clipping).
+inline int16_t softGain(int16_t sample){
+  int32_t x=sample;
+  bool neg=x<0;
+  int32_t a=neg?-x:x;
+  int32_t y=(a<=14000)?((a*3)/2):(21000+(a-14000)/3);
+  if(y>30000)y=30000;
+  return int16_t(neg?-y:y);
+}
 constexpr size_t maxPersonaBytes=16000; // ~2,500 Vietnamese words in UTF-8
 
 struct AiSettings {

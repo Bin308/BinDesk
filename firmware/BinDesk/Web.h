@@ -80,7 +80,7 @@ fieldset{border:0;padding:0;margin:0;min-width:0}fieldset:disabled{display:none}
 <label for="aiTok"><span id="aiTokLbl">Gemini API Key (miễn phí tại aistudio.google.com/apikey)</span> · <small id="aiTokNote">Chưa đặt</small></label>
 <input id="aiTok" type="password" maxlength="63" placeholder="Dán khóa AIza... (để trống = giữ nguyên, nhập - để xóa)" autocomplete="off">
 <div class="pair"><div><label for="aiPersona">Vai trò / Tính cách</label><select id="aiPersona"><option value="0">Ngoan hiền</option><option value="1">Lầy lội</option><option value="2">Trợ lý gọn</option><option value="3">Động viên</option><option value="4">Tùy chỉnh</option></select></div>
-<div><label for="aiVoice">Giọng đọc</label><select id="aiVoice"><option value="0">Nữ</option><option value="1">Nam</option></select></div></div>
+<div><label for="aiVoice">Giọng đọc</label><select id="aiVoice"><option value="0">Nữ rõ ràng (Kore)</option><option value="1">Nam lầy, sôi nổi (Puck)</option><option value="2">Nam tăng động, cực lầy (Fenrir)</option><option value="3">Nữ trẻ trung, nhí nhảnh (Leda)</option><option value="4">Nữ tự nhiên, vui tươi (Aoede)</option><option value="5">Nữ tươi sáng, biểu cảm (Zephyr)</option></select></div></div>
 <label for="aiCustom">Mô tả tính cách chi tiết · <small id="aiCount">0 từ · 0 / 16.000 byte</small></label>
 <textarea id="aiCustom" rows="7" placeholder="Thoải mái viết chi tiết nhân vật (tới ~2.500 từ tiếng Việt): cách xưng hô, tính cách lầy lội/ngoan hiền, sở thích, ví dụ cách trả lời..."></textarea>
 <button id="saveAi" class="secondary">Lưu trợ lý AI</button></fieldset></section>
@@ -293,7 +293,7 @@ function fillSettings(text){
  // The AI block is optional and never blocks the other settings from loading.
  let aiBase=['','','0','0',''],aiHasTok=false;
  const a=pick('AI').split('\t');
- if(a.length>=6&&/^[01]$/.test(a[2])&&/^[0-4]$/.test(a[3])&&/^[01]$/.test(a[4])){
+ if(a.length>=6&&/^[01]$/.test(a[2])&&/^[0-4]$/.test(a[3])&&/^[0-5]$/.test(a[4])){
   const isSrv=a[1].startsWith('http://')||a[1].startsWith('https://');
   el('aiMode').value=isSrv?'server':(a[1]==='gemini-live'?'gemini-live':'gemini');
   el('aiUrl').value=isSrv?a[1]:'';

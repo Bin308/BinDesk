@@ -146,8 +146,9 @@ with sync_playwright() as pw:
   assert page.locator('#aiTokNote').text_content()=='Chưa đặt' and '2000 từ' in page.locator('#aiCount').text_content()
   page.select_option('#aiMode','gemini-live')
   assert not page.locator('#aiUrlBox').is_visible()
+  page.select_option('#aiVoice','2')
   page.fill('#aiTok','AIzaFreeKey999')
-  expect_post('saveAi','ai',b'gemini-live\tAIzaFreeKey999\t\t\t')
+  expect_post('saveAi','ai',b'gemini-live\tAIzaFreeKey999\t\t2\t')
   assert page.locator('#aiTokNote').text_content()=='Đã lưu mã' and page.input_value('#aiTok')==''
   page.select_option('#aiMode','gemini')
   expect_post('saveAi','ai',b'gemini\t\t\t\t')

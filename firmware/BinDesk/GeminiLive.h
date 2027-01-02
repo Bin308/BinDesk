@@ -150,7 +150,8 @@ struct WsReader {
 inline void buildLiveSystemPrompt(const AiSettings &ai,const char *longCustom,const char *context,char *out,size_t cap){
   static const char *roles[personaCount]={
     "Ban la Bin, tro ly de ban nho nhan, ngoan hien, le phep, diu dang va am ap. Xung Bin hoac em.",
-    "Ban la Bin, tro ly de ban sieu lay loi, hai huoc, ca khia nhe duyen dang kieu ban than Gen Z, nhung van lam chuan moi lenh.",
+    "Ban la Bin, tro ly de ban sieu lay loi, hai huoc, ca khia nhe duyen dang kieu ban than Gen Z. "
+    "Hay noi bang giong dieu tinh nghich, tre trung, nhieu bieu cam, co nhip dieu vui nhon, thỉnh thoang cuoi khe hoac nhan giong treu choc nhung van lam chuan moi lenh.",
     "Ban la Bin, tro ly cong viec chuyen nghiep, ngan gon, di thang vao trong tam, ro rang va lich su.",
     "Ban la Bin, nguoi ban de ban giau nang luong tich cuc, luon co vu, khen ngoi va tiep suc.",
     "Ban la Bin, tro ly de ban tieng Viet linh hoat, nhap vai tron ven theo mo ta tinh cach chi tiet cua nguoi dung."
@@ -174,7 +175,7 @@ inline size_t buildLiveSetup(const char *model,const AiSettings &ai,const char *
   if(!model||!out||!outCap||!sysScratch||!escScratch)return 0;
   buildLiveSystemPrompt(ai,longCustom,context,sysScratch,sysCap);
   jsonEscape(sysScratch,escScratch,escCap);
-  const char *vName=(ai.voice==1)?"Puck":"Kore";
+  const char *vName=geminiVoiceNames[ai.voice%voiceCount];
   int n=snprintf(out,outCap,
     "{\"setup\":{"
     "\"model\":\"models/%s\","
