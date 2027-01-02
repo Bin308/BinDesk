@@ -212,7 +212,7 @@ def call_gemini(wav_bytes: bytes, system_prompt: str) -> dict:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("Thiếu GEMINI_API_KEY trên máy chủ")
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    model = os.getenv("GEMINI_MODEL", "gemini-flash-latest").strip()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
@@ -244,7 +244,8 @@ def call_gemini(wav_bytes: bytes, system_prompt: str) -> dict:
     with urllib.request.urlopen(req, timeout=22) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     parts = data["candidates"][0]["content"]["parts"]
-    text = "".join(p.get("text", "") for p in parts)
+    non_thought = [p.get("text", "") for p in parts if not p.get("thought") and p.get("text")]
+    text = "".join(non_thought) if non_thought else "".join(p.get("text", "") for p in parts)
     return parse_ai_json(text)
 
 

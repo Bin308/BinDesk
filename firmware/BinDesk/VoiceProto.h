@@ -270,41 +270,56 @@ inline Expr mapExprName(const char *s){
 }
 
 // Parse Gemini generateContent JSON into user_text, reply, expression and newline-separated valid commands.
+// Scans all "text" parts so preceding "thought" parts from Gemini 3.x thinking models are skipped safely.
 inline bool parseGeminiReply(const char *resp,Expr &outExpr,char *userOut,size_t userCap,
                              char *replyOut,size_t replyCap,char *cmdOut,size_t cmdCap){
-  char inner[1280]{};
-  if(!jsonFindString(resp,"text",inner,sizeof inner))return false;
-  const char *obj=strchr(inner,'{');
-  if(!obj)return false;
-  if(userOut&&userCap){userOut[0]=0;jsonFindString(obj,"user_text",userOut,userCap);}
-  if(!jsonFindString(obj,"reply",replyOut,replyCap)||!replyOut[0])return false;
-  char ex[20]{};
-  outExpr=jsonFindString(obj,"expr",ex,sizeof ex)?mapExprName(ex):Expr::Happy;
-  if(cmdOut&&cmdCap){
-    cmdOut[0]=0;
-    const char *cp=strstr(obj,"\"commands\"");
-    if(cp){
-      cp=strchr(cp,'[');
-      size_t used=0;int count=0;
+  if(!resp||!replyOut||!replyCap)return false;
+  char inner[1536]{};
+  const char *scan=resp;
+  while((scan=strstr(scan,"\"text\""))!=nullptr){
+    scan+=6;
+    while(*scan==' '||*scan=='\t'||*scan=='\r'||*scan=='\n')scan++;
+    if(*scan!=':')continue;
+    scan++;
+    while(*scan==' '||*scan=='\t'||*scan=='\r'||*scan=='\n')scan++;
+    if(*scan!='"')continue;
+    const char *next=jsonReadString(scan+1,inner,sizeof inner);
+    if(!next)break;
+    scan=next;
+    const char *obj=strchr(inner,'{');
+    if(!obj)continue;
+    replyOut[0]=0;
+    if(!jsonFindString(obj,"reply",replyOut,replyCap)||!replyOut[0])continue;
+    if(userOut&&userCap){userOut[0]=0;jsonFindString(obj,"user_text",userOut,userCap);}
+    char ex[20]{};
+    outExpr=jsonFindString(obj,"expr",ex,sizeof ex)?mapExprName(ex):Expr::Happy;
+    if(cmdOut&&cmdCap){
+      cmdOut[0]=0;
+      const char *cp=strstr(obj,"\"commands\"");
       if(cp){
-        cp++;
-        while(*cp&&*cp!=']'&&count<4){
-          while(*cp==' '||*cp=='\t'||*cp=='\r'||*cp=='\n'||*cp==',')cp++;
-          if(*cp!='"')break;
-          char item[48]{};
-          const char *next=jsonReadString(cp+1,item,sizeof item);
-          if(!next)break;
-          cp=next;
-          VoiceAction va;
-          if(parseVoiceCommand(item,va)){
-            int n=snprintf(cmdOut+used,cmdCap-used,"%s%s",count?"\n":"",item);
-            if(n>0&&size_t(n)<cmdCap-used){used+=size_t(n);count++;}
+        cp=strchr(cp,'[');
+        size_t used=0;int count=0;
+        if(cp){
+          cp++;
+          while(*cp&&*cp!=']'&&count<4){
+            while(*cp==' '||*cp=='\t'||*cp=='\r'||*cp=='\n'||*cp==',')cp++;
+            if(*cp!='"')break;
+            char item[48]{};
+            const char *cnext=jsonReadString(cp+1,item,sizeof item);
+            if(!cnext)break;
+            cp=cnext;
+            VoiceAction va;
+            if(parseVoiceCommand(item,va)){
+              int n=snprintf(cmdOut+used,cmdCap-used,"%s%s",count?"\n":"",item);
+              if(n>0&&size_t(n)<cmdCap-used){used+=size_t(n);count++;}
+            }
           }
         }
       }
     }
+    return true;
   }
-  return true;
+  return false;
 }
 
 inline int b64Val(unsigned char c){
@@ -346,6 +361,60 @@ inline size_t resample24kTo16k(const int16_t *in24,size_t inSamples,int16_t *out
     }else{
       out16[i]=in24[idx];
     }
+  }
+  return want;
+}
+
+// Extract PCM slice and sample rate from either a WAV container (Gemini 3.8 TTS)
+// or headerless raw 24 kHz 16-bit mono PCM (legacy Gemini 2.5 preview TTS).
+inline bool extractPcmAudio(const uint8_t *buf,size_t len,size_t &pcmOff,size_t &pcmBytes,uint32_t &sampleRate){
+  pcmOff=0;pcmBytes=len&~size_t(1);sampleRate=24000;
+  if(!buf||len<2)return false;
+  if(len>=44&&!memcmp(buf,"RIFF",4)&&!memcmp(buf+8,"WAVE",4)){
+    auto u32=[&](size_t o){
+      return uint32_t(buf[o])|(uint32_t(buf[o+1])<<8)|(uint32_t(buf[o+2])<<16)|(uint32_t(buf[o+3])<<24);
+    };
+    size_t pos=12;
+    while(pos+8<=len){
+      uint32_t ckSize=u32(pos+4);
+      size_t payload=pos+8;
+      if(!memcmp(buf+pos,"fmt ",4)&&ckSize>=16&&payload+16<=len){
+        uint32_t r=u32(payload+4);
+        if(r>=8000&&r<=48000)sampleRate=r;
+      }else if(!memcmp(buf+pos,"data",4)){
+        pcmOff=payload;
+        size_t avail=len-pcmOff;
+        pcmBytes=(ckSize<avail?size_t(ckSize):avail)&~size_t(1);
+        return pcmBytes>=2;
+      }
+      size_t step=size_t(ckSize)+(ckSize&1);
+      if(step>len-payload)break;
+      pos=payload+step;
+    }
+    return false;
+  }
+  return pcmBytes>=2;
+}
+
+// General mono PCM resampler to 16 kHz for ES8311 DAC playback.
+inline size_t resampleTo16k(const int16_t *in,size_t inSamples,uint32_t inRate,int16_t *out16,size_t outCap){
+  if(!in||!inSamples||!out16||!outCap)return 0;
+  if(inRate==16000){
+    size_t n=inSamples<outCap?inSamples:outCap;
+    memcpy(out16,in,n*sizeof(int16_t));
+    return n;
+  }
+  if(inRate==24000)return resample24kTo16k(in,inSamples,out16,outCap);
+  if(inRate<8000||inRate>48000)inRate=24000;
+  size_t want=size_t((uint64_t(inSamples)*16000ULL)/inRate);
+  if(want>outCap)want=outCap;
+  for(size_t i=0;i<want;i++){
+    uint64_t num=uint64_t(i)*inRate;
+    size_t idx=size_t(num/16000ULL);
+    uint32_t frac=uint32_t(num%16000ULL);
+    if(idx>=inSamples)idx=inSamples-1;
+    int32_t a=in[idx], b=(idx+1<inSamples)?in[idx+1]:a;
+    out16[i]=int16_t(a+((b-a)*int32_t(frac))/16000);
   }
   return want;
 }

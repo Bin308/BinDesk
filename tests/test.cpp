@@ -292,10 +292,26 @@ int main(){
     Expr gex=Expr::Neutral;char gu[128]{},gr[128]{},gc[128]{};
     assert(parseGeminiReply(gemResp,gex,gu,sizeof gu,gr,sizeof gr,gc,sizeof gc));
     assert(gex==Expr::Love&&!strcmp(gu,"Đặt hẹn giờ 5 phút")&&!strcmp(gr,"Ok luôn sếp ơi!")&&!strcmp(gc,"timer:300\ntheme:1"));
+    // Gemini 3.x thinking part before JSON text part must be skipped cleanly
+    const char *gemThink=
+      "{\"candidates\":[{\"content\":{\"parts\":["
+      "{\"thought\":true,\"text\":\"Thinking about user request...\"},"
+      "{\"text\":\"{\\\"user_text\\\":\\\"Ch\\u00e0o Bin\\\",\\\"reply\\\":\\\"Ch\\u00e0o b\\u1ea1n!\\\",\\\"expr\\\":\\\"happy\\\",\\\"commands\\\":[]}\"}"
+      "]}}]}";
+    gex=Expr::Neutral;gu[0]=gr[0]=gc[0]=0;
+    assert(parseGeminiReply(gemThink,gex,gu,sizeof gu,gr,sizeof gr,gc,sizeof gc));
+    assert(gex==Expr::Happy&&!strcmp(gu,"Chào Bin")&&!strcmp(gr,"Chào bạn!")&&!gc[0]);
     uint8_t ipb[32];memcpy(ipb,"SGVsbG8=",8);
     assert(base64Decode((const char*)ipb,8,ipb,sizeof ipb)==5&&!memcmp(ipb,"Hello",5));
-    int16_t in24[6]={0,100,200,300,400,500},out16[4]{};
+    int16_t in24[6]={0,100,200,300,400,500},out16[6]{};
     assert(resample24kTo16k(in24,6,out16,4)==4&&out16[0]==0&&out16[1]==150&&out16[2]==300&&out16[3]==450);
+    assert(resampleTo16k(in24,6,16000,out16,6)==6&&out16[2]==200);
+    assert(resampleTo16k(in24,6,24000,out16,6)==4&&out16[1]==150);
+    // WAV container (Gemini 3.8 TTS) and headerless raw PCM extraction
+    uint8_t wav24[56]{};writeWavHeader(wav24,12,24000);memcpy(wav24+44,in24,12);
+    size_t pOff=0,pLen=0;uint32_t pRate=0;
+    assert(extractPcmAudio(wav24,sizeof wav24,pOff,pLen,pRate)&&pOff==44&&pLen==12&&pRate==24000);
+    assert(extractPcmAudio(reinterpret_cast<const uint8_t*>(in24),sizeof in24,pOff,pLen,pRate)&&pOff==0&&pLen==12&&pRate==24000);
     // Long multi-line persona (~2000 words / up to 16 KB) sanitization and UTF-8 safe trimming
     std::string longRole;
     for(int i=0;i<500;i++)longRole+="Lầy lội vui vẻ\n";

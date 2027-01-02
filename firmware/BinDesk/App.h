@@ -365,9 +365,10 @@ void tap(int x,int y){
       }else if(ui.voiceMode==3){
         Voice::stopEarly();
       }else{
-        if(!Bin::aiConfigured(ui.ai)){portal(false);return;}
-        if(x<312)openVoice(true);
-        else home();
+        if(x<312){
+          if(!Bin::aiConfigured(ui.ai))portal(false);
+          else openVoice(true);
+        }else home();
       }
     }
     return;
