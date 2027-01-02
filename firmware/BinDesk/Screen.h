@@ -184,7 +184,8 @@ struct Ui {
         g.box(x-26,y+14,52,4,2,lavender);g.box(x-18,y+22,40,4,2,muted);break;
       case WeatherIcon::Rain:
         drawCloud(x,y-10,lavender);
-        for(int i=-1;i<=1;i++)g.line(x+i*14,y+12,x+i*14-5,y+24,ice,2);break;
+        for(int i=-1;i<=1;i++)g.line(x+i*14,y+12,x+i*14-5,y+24,ice,2);
+        break;
       case WeatherIcon::Storm:
         drawCloud(x,y-12,muted);
         g.line(x+2,y+8,x-8,y+19,sunGold,2);g.line(x-8,y+19,x+4,y+19,sunGold,2);

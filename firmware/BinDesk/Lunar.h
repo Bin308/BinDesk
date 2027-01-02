@@ -10,7 +10,7 @@ struct LunarDate {
   bool leap=false;
 };
 namespace Lunar {
-constexpr double PI=3.14159265358979323846;
+constexpr double kPi=3.14159265358979323846;
 inline int jdFromDate(int dd,int mm,int yy){
   int a=(14-mm)/12;
   int y=yy+4800-a;
@@ -20,7 +20,7 @@ inline int jdFromDate(int dd,int mm,int yy){
   return jd;
 }
 inline double newMoon(int k){
-  double T=k/1236.85,T2=T*T,T3=T2*T,dr=PI/180.0;
+  double T=k/1236.85,T2=T*T,T3=T2*T,dr=kPi/180.0;
   double Jd1=2415020.75933+29.53058868*k+0.0001178*T2-0.000000155*T3;
   Jd1+=0.00033*sin((166.56+132.87*T-0.009173*T2)*dr);
   double M=359.2242+29.10535608*k-0.0000333*T2-0.00000347*T3;
@@ -37,14 +37,14 @@ inline double newMoon(int k){
 }
 inline int newMoonDay(int k,double tz){return int(floor(newMoon(k)+0.5+tz/24.0));}
 inline int sunLongitude(int jdn,double tz){
-  double T=(jdn-0.5-tz/24.0-2451545.0)/36525.0,T2=T*T,dr=PI/180.0;
+  double T=(jdn-0.5-tz/24.0-2451545.0)/36525.0,T2=T*T,dr=kPi/180.0;
   double M=357.52910+35999.05030*T-0.0001559*T2-0.00000048*T*T2;
   double L0=280.46645+36000.76983*T+0.0003032*T2;
   double DL=(1.914600-0.004817*T-0.000014*T2)*sin(dr*M)
            +(0.019993-0.000101*T)*sin(dr*2*M)+0.000290*sin(dr*3*M);
   double L=(L0+DL)*dr;
-  L-=PI*2*floor(L/(PI*2));
-  return int(floor(L/PI*6.0));
+  L-=kPi*2*floor(L/(kPi*2));
+  return int(floor(L/kPi*6.0));
 }
 inline int month11(int yy,double tz){
   int off=jdFromDate(31,12,yy)-2415021;
