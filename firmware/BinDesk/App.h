@@ -27,6 +27,13 @@ void saveDesk(){
   Portal::desk=ui.desk;
   if(ui.nvs)prefs.putBytes("desk12",&ui.desk,sizeof ui.desk);
 }
+void saveDev(){
+  Bin::clampDevice(ui.dev);
+  Sound::setVolume(ui.dev.volume);
+  Portal::dev=ui.dev;
+  Portal::brightness=ui.brightness;
+  if(ui.nvs)prefs.putBytes("dev13",&ui.dev,sizeof ui.dev);
+}
 void wakeScreen(){
   if(!screenOff)return;
   screenOff=false;dimmed=false;Panel::sleep(false);paint=true;
@@ -110,6 +117,11 @@ void portal(bool setup){
   esp_qrcode_generate(&config,code);
   ui.remain=600;webEnd=ms()+600000;
   Portal::desk=ui.desk;
+  Portal::dev=ui.dev;
+  Portal::brightness=ui.brightness;
+  const esp_partition_t *runPart=esp_ota_get_running_partition();
+  snprintf(Portal::info,sizeof Portal::info,"v" BIN_VERSION " · %s · PSRAM %dMB%s",
+    runPart?runPart->label:"app",ui.mem,ui.online?" · Wi-Fi OK":"");
   ui.web=Portal::start(ui.pin,ui.apOpen);to(ui.apOpen?Page::Network:Page::Manage);
 }
 void changeRotation(){
@@ -118,6 +130,7 @@ void changeRotation(){
 void startCal(){ui.step=0;to(Page::Calibrate);autoClose=ms()+30000;}
 void cycleLight(){
   ui.brightness=ui.brightness==65?100:ui.brightness==100?20:ui.brightness==20?40:65;
+  Portal::brightness=ui.brightness;
   if(ui.nvs)prefs.putUChar("light",ui.brightness);wakeScreen();dimmed=false;Panel::brightness(activeBrightness());paint=true;
 }
 void startWash(){
@@ -145,6 +158,7 @@ void calibrate(int rx,int ry){
 }
 // Is this point on Bin's face? Also returns where to look, in face units.
 bool onFace(Point p,float &lx,float &ly){
+  if(ui.page==Page::Home&&ui.dev.homeStyle==1)return false;
   int cx=ui.page==Page::Face?240:112,cy=ui.page==Page::Face?138:158,s=ui.page==Page::Face?2:1;
   lx=float(p.x-cx)/(80*s);ly=float(p.y-cy)/(60*s);
   return ui.page==Page::Face||(ui.page==Page::Home&&p.x<232&&p.y>=56&&p.y<250);
@@ -158,7 +172,7 @@ void swipe(int dir){
   const Page order[]={Page::Face,Page::Home,Page::Weather,Page::Tools,Page::Menu};
   int s=-1;
   for(int i=0;i<5;i++)if(ui.page==order[i])s=i;
-  if(s<0){if((ui.page==Page::Test||ui.page==Page::Care)&&dir<0)to(Page::Menu);return;}
+  if(s<0){if((ui.page==Page::Test||ui.page==Page::Care||ui.page==Page::Style)&&dir<0)to(Page::Menu);return;}
   s+=dir;if(s>=0&&s<5)to(order[s]);
 }
 void tap(int x,int y){
@@ -240,6 +254,21 @@ void tap(int x,int y){
     }
     return;
   }
+  if(ui.page==Page::Style){
+    if(y<60&&x>350){to(Page::Menu);return;}
+    switch(Bin::careTile(x,y)){
+      case 0: ui.dev.theme=(ui.dev.theme+1)%Bin::themeCount;saveDev();paint=true;break;
+      case 1: ui.dev.homeStyle=(ui.dev.homeStyle+1)%Bin::styleCount;saveDev();paint=true;break;
+      case 2: {
+        const uint8_t vols[]={0,30,50,70,100};
+        uint8_t next=0;for(int i=0;i<5;i++)if(ui.dev.volume<vols[i]){next=vols[i];break;}
+        ui.dev.volume=next;saveDev();draw();if(ui.dev.volume>0)Sound::chime(0);break;
+      }
+      case 3: cycleLight();break;
+      default: break;
+    }
+    return;
+  }
   if(ui.page==Page::Menu){
     if(y<60&&x>350){home();return;}
     switch(Bin::menuTile(x,y)){
@@ -253,8 +282,8 @@ void tap(int x,int y){
         }
         break;
       case 2: to(Page::Care);break;
-      case 3: openTest();break;
-      case 4: cycleLight();break;
+      case 3: to(Page::Style);break;
+      case 4: openTest();break;
       case 5: changeRotation();break;
       default: break;
     }
@@ -358,6 +387,14 @@ void networkEvent(){
     int n=Ota::percent;if(ui.progress!=n){ui.progress=n;paint=true;}return;
   }
   if(ev==Event::Rotate){changeRotation();Portal::action=Event::Idle;return;}
+  if(ev==Event::Beep){Portal::action=Event::Idle;Sound::chime(0);return;}
+  if(ev==Event::Display){
+    ui.brightness=Bin::clampInt(Portal::brightness,10,100);
+    if(ui.nvs)prefs.putUChar("light",ui.brightness);
+    ui.dev=Portal::dev;saveDev();
+    wakeScreen();dimmed=false;Panel::brightness(activeBrightness());
+    Portal::action=Event::Idle;paint=true;return;
+  }
   if(ev==Event::Desk){
     bool moved=fabsf(Portal::desk.lat-ui.desk.lat)>0.001f||fabsf(Portal::desk.lon-ui.desk.lon)>0.001f||
                strcmp(Portal::desk.city,ui.desk.city)!=0;
@@ -489,6 +526,11 @@ void begin(){
     if(prefs.getBytesLength("desk12")==sizeof ui.desk)prefs.getBytes("desk12",&ui.desk,sizeof ui.desk);
     Bin::clampSettings(ui.desk);
     Portal::desk=ui.desk;
+    if(prefs.getBytesLength("dev13")==sizeof ui.dev)prefs.getBytes("dev13",&ui.dev,sizeof ui.dev);
+    Bin::clampDevice(ui.dev);
+    Sound::setVolume(ui.dev.volume);
+    Portal::dev=ui.dev;
+    Portal::brightness=ui.brightness;
   }
   ui.pose.open=0;draw();Panel::brightness(ui.brightness);
   ui.touchOk=Panel::initTouch();WiFi.persistent(false);WiFi.setHostname("bin");
@@ -538,7 +580,8 @@ void tick(){
   }
   if(lively(ui.page)){
     Bin::Pose p=mind.update(now,hour,ui.online,saved.ssid[0]!=0);
-    if(p!=ui.pose&&(paint||now-lastFrame>=30)){ui.pose=p;facePaint=true;}
+    bool showFace=!(ui.page==Page::Home&&ui.dev.homeStyle==1);
+    if(showFace&&p!=ui.pose&&(paint||now-lastFrame>=30)){ui.pose=p;facePaint=true;}
     // At night, put the LCD into Sleep-In after 15 min idle so the glass rests with zero DC bias.
     bool wantOff=mind.asleep&&ui.nightActive&&(now-mind.lastTouch>15*Bin::Engine::minute);
     if(wantOff&&!screenOff){screenOff=true;Panel::sleep(true);}

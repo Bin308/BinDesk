@@ -165,6 +165,20 @@ int main(){
     strcpy(ui.alertTitle,"Đến giờ uống nước!");strcpy(ui.alertSub,"Uống một ngụm nước mát nhé");
     ui.alertIsAlarm=false;run(Page::Alert,nullptr);
     ui.alertIsAlarm=true;run(Page::Alert,nullptr);
+    // Themes, home layouts, Page::Style and background cache theme invalidation
+    DevicePrefs dv;dv.volume=250;dv.theme=99;dv.homeStyle=9;clampDevice(dv);
+    assert(dv.volume==70&&dv.theme==0&&dv.homeStyle==0);
+    std::vector<Color> bgCache(480*320),prev(480*320);
+    ui.cache=bgCache.data();
+    for(int th=0;th<themeCount;th++){
+      ui.dev.theme=uint8_t(th);
+      ui.dev.homeStyle=uint8_t(th%styleCount);
+      run(Page::Home,nullptr);
+      if(th>0)assert(!std::equal(prev.begin(),prev.end(),ui.g.buf));
+      std::copy(ui.g.buf,ui.g.buf+480*320,prev.begin());
+      run(Page::Style,th==0?"style.ppm":nullptr);
+    }
+    ui.dev={};ui.cache=nullptr;
   }
   const char *names[]={"neutral","happy","sad","surprised","love","yawn","sleepy","sleep"};
   for(int e=0;e<8;e++){

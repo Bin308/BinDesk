@@ -6,14 +6,17 @@
 #include "Web.h"
 #include "Github.h"
 #include "DeskTools.h"
+#include "Theme.h"
 namespace Portal {
-enum class Event { Idle, Busy, Wifi, Rotate, Desk, Staged, Failed, Close };
+enum class Event { Idle, Busy, Wifi, Rotate, Desk, Display, Beep, Staged, Failed, Close };
 std::atomic<Event> action{Event::Idle};
 std::atomic<bool> accepting{false};
 httpd_handle_t server=nullptr;
 bool direct=false;
-char pin[12]{},ssid[33]{},password[64]{},error[96]{};
+char pin[12]{},ssid[33]{},password[64]{},error[96]{},info[96]{};
 Bin::DeskSettings desk{};
+Bin::DevicePrefs dev{};
+int brightness=65;
 int failures=0;
 esp_err_t reply(httpd_req_t* r,const char *msg,const char *status="200 OK",bool html=false){
   httpd_resp_set_status(r,status);
@@ -93,6 +96,12 @@ esp_err_t handle(httpd_req_t *r){
         int(desk.nightOn),unsigned(desk.nightStart),unsigned(desk.nightEnd),unsigned(desk.nightLight));
       return reply(r,out);
     }
+    if(!strcmp(r->uri,"/display")){
+      char out[160];
+      snprintf(out,sizeof out,"DISP\t%d\t%u\t%u\t%u\t%s",
+        brightness,unsigned(dev.volume),unsigned(dev.theme),unsigned(dev.homeStyle),info);
+      return reply(r,out);
+    }
     return reply(r,PORTAL,"200 OK",true);
   }
   char code[10]{};
@@ -122,6 +131,20 @@ esp_err_t handle(httpd_req_t *r){
     timeval tv={t,0};settimeofday(&tv,nullptr);return reply(r,"Đã đồng bộ giờ.");
   }
   if(!strcmp(r->uri,"/rotate")){action=Event::Rotate;return reply(r,"Đã yêu cầu xoay màn hình.");}
+  if(!strcmp(r->uri,"/beep")){action=Event::Beep;return reply(r,"Đã phát âm thử trên Bin.");}
+  if(!strcmp(r->uri,"/display")){
+    char *f[4]{};char *p=data;int nf=0;
+    while(nf<4){f[nf++]=p;char *t=strchr(p,'\t');if(!t)break;*t=0;p=t+1;}
+    if(nf!=4)return reply(r,"Dữ liệu hiển thị không hợp lệ","400 Bad Request");
+    brightness=Bin::clampInt(atoi(f[0]),10,100);
+    Bin::DevicePrefs next=dev;
+    next.volume=uint8_t(Bin::clampInt(atoi(f[1]),0,100));
+    next.theme=uint8_t(atoi(f[2]));
+    next.homeStyle=uint8_t(atoi(f[3]));
+    Bin::clampDevice(next);
+    dev=next;action=Event::Display;
+    return reply(r,"Đã áp dụng màu sắc, độ sáng và âm lượng.");
+  }
   if(!strcmp(r->uri,"/desk")){
     char *fields[12]{};
     char *p=data;int nf=0;

@@ -6,6 +6,14 @@ namespace Sound {
 I2SClass stream;
 uint8_t addr=0;
 bool active=false;
+int volume=70;  // 0..100 master speaker volume
+void setVolume(int v){
+  volume=v<0?0:v>100?100:v;
+  if(active&&addr){
+    uint8_t dac=volume==0?0x00:uint8_t(0x82+volume*0x38/100);
+    writeReg(0x32,dac);
+  }
+}
 bool writeReg(uint8_t r, uint8_t v){
   Wire.beginTransmission(addr); Wire.write(r); Wire.write(v);
   return Wire.endTransmission()==0;
@@ -44,6 +52,7 @@ bool begin(){
     if(!writeReg(pair[0],pair[1])){stop();return false;}
     if(pair[0]==0 || pair[0]==13)delay(12);
   }
+  setVolume(volume);
   return true;
 }
 int level(){
@@ -57,14 +66,16 @@ int level(){
 }
 bool test(){
   if(!active)return false;
+  if(volume<=0)return true;
   int16_t block[320]={};
+  int amp=min(7500,max(600,4300*volume/70));
   digitalWrite(1,LOW);delay(15);
   bool ok=true;
   for(int i=0;i<40;i++){
     for(int j=0;j<160;j++){
       int u=(i%18)*160+j;
       float env=i>=36?0:min(1.f,min(u,2879-u)/300.f);
-      int16_t v=int16_t(4300*env*sinf(6.2831853f*(i<18?523.25f:659.25f)*u/16000));
+      int16_t v=int16_t(amp*env*sinf(6.2831853f*(i<18?523.25f:659.25f)*u/16000));
       block[2*j]=block[2*j+1]=v;
     }
     size_t written=0;
@@ -73,8 +84,10 @@ bool test(){
   delay(90);digitalWrite(1,HIGH);return ok;
 }
 bool playNotes(const float *freqs,int count,int noteMs,int amp){
+  if(volume<=0)return true;
   bool wasActive=active;
   if(!wasActive&&!begin())return false;
+  int scaled=min(8500,max(500,amp*volume/70));
   int16_t block[320]={};
   int blocksPerNote=max(1,noteMs/10);
   int samplesPerNote=blocksPerNote*160;
@@ -86,7 +99,7 @@ bool playNotes(const float *freqs,int count,int noteMs,int amp){
       for(int j=0;j<160;j++){
         int u=b*160+j;
         float env=min(1.f,min(u,samplesPerNote-1-u)/240.f);
-        int16_t v=int16_t(amp*env*sinf(6.2831853f*f*u/16000.f));
+        int16_t v=int16_t(scaled*env*sinf(6.2831853f*f*u/16000.f));
         block[2*j]=block[2*j+1]=v;
       }
       size_t written=0;

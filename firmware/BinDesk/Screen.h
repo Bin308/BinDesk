@@ -5,10 +5,11 @@
 #include "Face.h"
 #include "Lunar.h"
 #include "DeskTools.h"
+#include "Theme.h"
 #include <stdio.h>
 #include <string.h>
 namespace Bin {
-enum class Page { Boot,Home,Face,Weather,Tools,Care,Alert,Network,Manage,Test,Calibrate,Progress,Confirm,Notice,Install,Menu,Wash };
+enum class Page { Boot,Home,Face,Weather,Tools,Care,Style,Alert,Network,Manage,Test,Calibrate,Progress,Confirm,Notice,Install,Menu,Wash };
 // Swipe carousel: Face(0) <- Home(1) -> Weather(2) -> Tools(3) -> Menu(4).
 struct Span { int left,right; };
 inline Span faceColumns(Page p){return p==Page::Face?Span{72,439}:p==Page::Home?Span{0,235}:Span{0,479};}
@@ -18,9 +19,6 @@ inline Point shiftOffset(int s){
   if(s<0)s=0;
   return {dx[s%5],dy[(s/5)%3]};
 }
-constexpr Color night=hex(0x0c1025), lavender=hex(0xcecff8), ice=hex(0x82f5d8), pink=hex(0xfc99b7),
-                panel=hex(0x292d4f), lightPanel=hex(0x3c4066),muted=hex(0xa1acd9),deep=hex(0x0f2531),
-                mouthDark=hex(0x1a1e38),glint=hex(0xdffff4),softWhite=hex(0xdde6ff),sunGold=hex(0xffda6b);
 // Menu tiles: 3 x 2, 144 x 88, columns every 152 px from x=16, rows every 100 px.
 constexpr int menuTop=70;
 inline int menuTile(int x,int y){
@@ -46,10 +44,24 @@ struct Ui {
   Pose pose;
   Expr noticeFace=Expr::Neutral, alertFace=Expr::Happy;
   DeskSettings desk{};
+  DevicePrefs dev{};
   WeatherData weather{};
   TimerState timer{};
   PomoState pomo{};
   AlarmState alarm{};
+  Color night=themes[0].skyTop, skyBot=themes[0].skyBot, ridge0=themes[0].ridge[0],
+        ridge1=themes[0].ridge[1], ridge2=themes[0].ridge[2], panel=themes[0].panel,
+        lightPanel=themes[0].lightPanel, ice=themes[0].accent, glow=themes[0].glow,
+        glint=themes[0].glint, pink=themes[0].blush, lavender=themes[0].sub,
+        muted=themes[0].muted, deep=themes[0].deep, mouthDark=themes[0].mouthDark,
+        softWhite=themes[0].text, sunGold=themes[0].sun;
+  void applyTheme(){
+    const auto &p=palette(dev.theme);
+    night=p.skyTop;skyBot=p.skyBot;ridge0=p.ridge[0];ridge1=p.ridge[1];ridge2=p.ridge[2];
+    panel=p.panel;lightPanel=p.lightPanel;ice=p.accent;glow=p.glow;glint=p.glint;
+    pink=p.blush;lavender=p.sub;muted=p.muted;deep=p.deep;mouthDark=p.mouthDark;
+    softWhite=p.text;sunGold=p.sun;
+  }
   Color *cache=nullptr;  // optional second frame buffer holding the last background
   int cached=-1;
   bool qr[49*49]={};
@@ -60,12 +72,13 @@ struct Ui {
     g.key(x,y,w,h,s,primary?ice:panel,primary?deep:white,font18);
   }
   void background(bool landscape=false){
-    if(cache&&cached==int(landscape)){memcpy(g.buf,cache,480*320*sizeof(Color));return;}
+    int key=(int(landscape)<<8)|int(dev.theme);
+    if(cache&&cached==key){memcpy(g.buf,cache,480*320*sizeof(Color));return;}
     paintBackground(landscape);
-    if(cache){memcpy(cache,g.buf,480*320*sizeof(Color));cached=landscape;}
+    if(cache){memcpy(cache,g.buf,480*320*sizeof(Color));cached=key;}
   }
   void paintBackground(bool landscape){
-    for(int y=0;y<320;y++)g.span(0,y,480,mix(night,hex(0x28264a),y,320));
+    for(int y=0;y<320;y++)g.span(0,y,480,mix(night,skyBot,y,320));
     if(!landscape)return;
     for(int n=0;n<29;n++){
       int x=(n*137+13)%480,y=(n*43+11)%195;
@@ -74,7 +87,7 @@ struct Ui {
     const int ridges[3][13]={{206,198,205,218,202,190,209,217,205,197,211,203,182},
       {216,207,222,215,226,235,219,209,216,225,233,212,199},
       {232,244,234,225,231,243,228,234,245,240,222,231,225}};
-    Color colors[]={hex(0x49457a),hex(0x34335e),hex(0x191c39)};
+    Color colors[]={ridge0,ridge1,ridge2};
     for(int i=0;i<3;i++)for(int x=0;x<480;x++){
       int k=x/40,y=(ridges[i][k]*(40-x%40)+ridges[i][k+1]*(x%40))/40;
       for(int z=y;z<320;z++)g.buf[z*480+x]=colors[i];
@@ -109,7 +122,7 @@ struct Ui {
     if(h<9*s){g.line(cx-12*s,bottom-4*s,cx+12*s,bottom-4*s,ice,2*s);}
     else{
       int top=bottom-h;
-      for(int i=5;i>0;i--)g.box(cx-w/2-i*s,top-i*s,w+2*i*s,h+2*i*s,w/2+i*s,mix(mouthDark,hex(0x226564),6-i,6));
+      for(int i=5;i>0;i--)g.box(cx-w/2-i*s,top-i*s,w+2*i*s,h+2*i*s,w/2+i*s,mix(mouthDark,glow,6-i,6));
       g.box(cx-w/2,top,w,h,w/2,ice);
       if(h>=28*s)g.box(cx-7*s+p.gx*s/5,top+6*s+p.gy*s/4,9*s,14*s,4*s,glint);
     }
@@ -201,23 +214,42 @@ struct Ui {
     g.box(353+ox,9+oy,111,39,15,panel);txt(408+ox,29+oy,b,font15,softWhite);
   }
   void draw(){
-    background(page==Page::Home||page==Page::Face||page==Page::Boot||page==Page::Menu||page==Page::Weather||page==Page::Tools);
+    applyTheme();
+    bool scape=(page==Page::Home&&dev.homeStyle!=2)||page==Page::Face||page==Page::Boot||
+               page==Page::Menu||page==Page::Weather||page==Page::Tools||page==Page::Style;
+    background(scape);
     char b[92];
     switch(page){
       case Page::Boot:
         face(240,115,1,pose);txt(240,195,"Bin Desk",font22);txt(240,224,"v" BIN_VERSION,font15,ice);break;
       case Page::Home: {
         Point off=shiftOffset(shift);
-        brand(off);face(112+off.x,158+off.y,1,pose);
-        txt(338+off.x,98+off.y,clock,font56,softWhite);
-        txt(338+off.x,145+off.y,date,font18,lavender);
-        if(lunar[0])txt(338+off.x,171+off.y,lunar,font15,ice);
-        if(!touchOk)txt(338+off.x,197+off.y,"Lỗi cảm ứng",font15,pink);
-        else if(latest[0]){snprintf(b,sizeof b,"Có bản mới %s",latest);txt(338+off.x,197+off.y,b,font15,pink);}
-        else if(weather.valid){
-          snprintf(b,sizeof b,"%s · %d C · %s",desk.city,weather.temp,weather.desc);
-          txt(338+off.x,197+off.y,b,font15,softWhite);
-        }else txt(338+off.x,197+off.y,status,font15,muted);
+        brand(off);
+        if(dev.homeStyle==1){
+          // Clock-focused centered layout
+          txt(240+off.x,108+off.y,clock,font56,softWhite);
+          txt(240+off.x,156+off.y,date,font22,lavender);
+          if(lunar[0])txt(240+off.x,186+off.y,lunar,font18,ice);
+          if(!touchOk)txt(240+off.x,216+off.y,"Lỗi cảm ứng",font15,pink);
+          else if(latest[0]){snprintf(b,sizeof b,"Có bản mới %s",latest);txt(240+off.x,216+off.y,b,font15,pink);}
+          else if(weather.valid){
+            snprintf(b,sizeof b,"%s · %d C · %s · Độ ẩm %d%%",desk.city,weather.temp,weather.desc,weather.humidity);
+            txt(240+off.x,216+off.y,b,font15,softWhite);
+          }else txt(240+off.x,216+off.y,status,font15,muted);
+        }else{
+          face(112+off.x,158+off.y,1,pose);
+          txt(338+off.x,98+off.y,clock,font56,softWhite);
+          txt(338+off.x,145+off.y,date,font18,lavender);
+          if(lunar[0])txt(338+off.x,171+off.y,lunar,font15,ice);
+          if(dev.homeStyle==0){
+            if(!touchOk)txt(338+off.x,197+off.y,"Lỗi cảm ứng",font15,pink);
+            else if(latest[0]){snprintf(b,sizeof b,"Có bản mới %s",latest);txt(338+off.x,197+off.y,b,font15,pink);}
+            else if(weather.valid){
+              snprintf(b,sizeof b,"%s · %d C · %s",desk.city,weather.temp,weather.desc);
+              txt(338+off.x,197+off.y,b,font15,softWhite);
+            }else txt(338+off.x,197+off.y,status,font15,muted);
+          }
+        }
         if(pomo.running){
           char mm[10];formatMmSs(pomo.remainSec,mm,sizeof mm);
           snprintf(b,sizeof b,"%s · %s",pomo.label(),mm);
@@ -229,7 +261,7 @@ struct Ui {
         }else if(desk.alarmOn){
           snprintf(b,sizeof b,"Báo thức %02d:%02d  ·  Vuốt ngang để mở tiện ích",desk.alarmHour,desk.alarmMin);
           txt(240+off.x,272+off.y,b,font15,muted);
-        }else{
+        }else if(dev.homeStyle!=2){
           txt(240+off.x,272+off.y,"Vuốt ngang: Mặt · Thời tiết · Tiện ích · Cài đặt",font15,muted);
         }
         dots(1);
@@ -320,14 +352,36 @@ struct Ui {
         if(alertIsAlarm){button(16,249,212,"Báo lại 5p");button(242,249,222,"Tắt",true);}
         else button(100,249,280,"Đã hiểu",true);
         break;
+      case Page::Style: {
+        title("Giao diện & Âm thanh");
+        char vSub[20],bSub[16];
+        if(dev.volume==0)snprintf(vSub,sizeof vSub,"Đang tắt");else snprintf(vSub,sizeof vSub,"%d%%",dev.volume);
+        snprintf(bSub,sizeof bSub,"%d%%",brightness);
+        const char *titles[]={"Bảng màu","Bố cục","Âm lượng","Độ sáng"};
+        const char *subs[]={palette(dev.theme).name,styleNames[dev.homeStyle%styleCount],vSub,bSub};
+        for(int i=0;i<4;i++){
+          int x=16+(i%2)*232,y=70+(i/2)*98;
+          g.box(x,y,216,84,16,panel);
+          g.dot(x+22,y+28,5,i==2&&dev.volume==0?muted:ice);
+          txt(x+36,y+28,titles[i],font18,white,-1);txt(x+18,y+60,subs[i],font18,lavender,-1);
+          if(i==0){
+            for(int t=0;t<themeCount;t++){
+              int sx=x+128+t*16;
+              g.dot(sx,y+60,t==dev.theme?6:4,themes[t].accent);
+            }
+          }
+        }
+        txt(240,282,"Chạm từng ô để đổi · Chỉnh chi tiết trên điện thoại",font15,muted);
+        break;
+      }
       case Page::Menu: {
         title("Cài đặt");
-        const char *names[]={"Wi-Fi","Cập nhật","Nhắc nhở","Kiểm tra","Độ sáng","Xoay 180"};
-        char light[16],updSub[28];snprintf(light,sizeof light,"%d%%",brightness);
+        const char *names[]={"Wi-Fi","Cập nhật","Nhắc nhở","Giao diện","Kiểm tra","Xoay 180"};
+        char updSub[28];
         if(latest[0])snprintf(updSub,sizeof updSub,"Có %s",latest);
         else snprintf(updSub,sizeof updSub,"%s",online?"Từ GitHub":"Cần Wi-Fi");
         const char *subs[]={online?"Đã kết nối":"Chưa kết nối",updSub,"Nước · Nghỉ · Đêm",
-                            "Loa · Mic · Xả ảnh",light,flipped?"Đã xoay":"Mặc định"};
+                            palette(dev.theme).name,"Loa · Mic · Xả ảnh",flipped?"Đã xoay":"Mặc định"};
         for(int i=0;i<6;i++){
           int x=16+(i%3)*152,y=menuTop+(i/3)*100;
           g.box(x,y,144,88,16,panel);g.dot(x+22,y+27,5,(i==0&&!online)||(i==1&&latest[0])?pink:ice);

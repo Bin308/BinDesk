@@ -4,7 +4,7 @@ static const char PORTAL[] PROGMEM=R"HTML(<!doctype html>
 <html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bin Desk</title>
 <style>
-*{box-sizing:border-box}body{background:#11152b;color:#f2f5ff;margin:0 auto;padding:22px 16px 56px;max-width:540px;font:16px/1.5 system-ui,sans-serif}header{display:flex;align-items:center;gap:13px;margin:5px 2px 25px}header b{font-size:25px;letter-spacing:-1px}header small{margin-left:auto}small,p{color:#bdc7e8}i{display:block;position:relative;width:49px;height:45px;background:#242d49;border-radius:15px}i:before{content:'';position:absolute;left:12px;top:10px;width:7px;height:15px;background:#83f5d7;border-radius:8px;box-shadow:18px 0 #83f5d7}i:after{content:'';position:absolute;left:19px;top:24px;width:8px;height:5px;border:2px solid #83f5d7;border-top:none;border-radius:0 0 12px 12px}section{border-radius:22px;background:#202642;padding:20px;margin:0 0 15px}h2{font-size:20px;margin:0 0 12px}p{font-size:15px;margin:8px 0 14px}label{display:block;font-size:14px;margin:12px 0 6px}input,select,button{display:block;border:0;font:inherit;width:100%;border-radius:12px;padding:12px;color:inherit;background:#11172f}input[type=checkbox]{width:20px;height:20px;margin:0;flex:none;accent-color:#8cf2d8}input:focus,select:focus{outline:2px solid #7be4d2}.pair{display:flex;gap:8px}.pair>*{flex:1;min-width:0}.chk{display:flex;align-items:center;gap:10px;margin:12px 0 6px;font-size:15px}button{background:#8cf2d8;color:#10182b;font-weight:650;cursor:pointer;margin:14px 0 0}button:disabled{opacity:.55;cursor:wait}input[type=file]{font-size:14px}summary{cursor:pointer}details{margin:15px 0 0}a,output{color:#95f7dd}output:not(:empty){position:sticky;display:block;bottom:10px;padding:14px 17px;border-radius:14px;background:#334266;box-shadow:0 4px 30px #1118;font-size:15px;overflow-wrap:anywhere}#code{letter-spacing:6px;text-align:center;font:550 22px monospace}#code::placeholder{color:#727d9c}progress{width:100%;accent-color:#81f0d1;margin:15px 0 0}button.secondary{background:#3c456b;color:white}footer{text-align:center;font-size:13px;color:#a6b4de} [hidden]{display:none!important}
+*{box-sizing:border-box}body{background:#11152b;color:#f2f5ff;margin:0 auto;padding:22px 16px 56px;max-width:540px;font:16px/1.5 system-ui,sans-serif}header{display:flex;align-items:center;gap:13px;margin:5px 2px 25px}header b{font-size:25px;letter-spacing:-1px}header small{margin-left:auto}small,p{color:#bdc7e8}i{display:block;position:relative;width:49px;height:45px;background:#242d49;border-radius:15px}i:before{content:'';position:absolute;left:12px;top:10px;width:7px;height:15px;background:#83f5d7;border-radius:8px;box-shadow:18px 0 #83f5d7}i:after{content:'';position:absolute;left:19px;top:24px;width:8px;height:5px;border:2px solid #83f5d7;border-top:none;border-radius:0 0 12px 12px}section{border-radius:22px;background:#202642;padding:20px;margin:0 0 15px}h2{font-size:20px;margin:0 0 12px}p{font-size:15px;margin:8px 0 14px}label{display:block;font-size:14px;margin:12px 0 6px}input,select,button{display:block;border:0;font:inherit;width:100%;border-radius:12px;padding:12px;color:inherit;background:#11172f}input[type=checkbox]{width:20px;height:20px;margin:0;flex:none;accent-color:#8cf2d8}input[type=range]{padding:0;background:none;accent-color:#8cf2d8}input:focus,select:focus{outline:2px solid #7be4d2}.pair{display:flex;gap:8px}.pair>*{flex:1;min-width:0}.chk{display:flex;align-items:center;gap:10px;margin:12px 0 6px;font-size:15px}.sw{display:flex;gap:8px;margin:8px 0 4px}.sw button{margin:0;padding:8px 6px;font-size:13px;border-radius:10px;background:#151c35;color:#f2f5ff;border:2px solid transparent}.sw button[aria-pressed=true]{border-color:#8cf2d8}button{background:#8cf2d8;color:#10182b;font-weight:650;cursor:pointer;margin:14px 0 0}button:disabled{opacity:.55;cursor:wait}input[type=file]{font-size:14px}summary{cursor:pointer}details{margin:15px 0 0}a,output{color:#95f7dd}output:not(:empty){position:sticky;display:block;bottom:10px;padding:14px 17px;border-radius:14px;background:#334266;box-shadow:0 4px 30px #1118;font-size:15px;overflow-wrap:anywhere}#code{letter-spacing:6px;text-align:center;font:550 22px monospace}#code::placeholder{color:#727d9c}progress{width:100%;accent-color:#81f0d1;margin:15px 0 0}button.secondary{background:#3c456b;color:white}footer{text-align:center;font-size:13px;color:#a6b4de} [hidden]{display:none!important}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .row h2{margin:0}.row button{width:auto;margin:0;padding:9px 13px;font-size:14px;color:#95f7dd;background:#2d3a55}
 #scanNote{margin:9px 0 12px;font-size:14px}
@@ -24,8 +24,27 @@ static const char PORTAL[] PROGMEM=R"HTML(<!doctype html>
 <div id="nets" role="group" aria-label="Mạng Wi-Fi 2,4 GHz"></div>
 <form id="network"><label for="ssid">Tên Wi-Fi</label><input id="ssid" required maxlength="32" placeholder="Hoặc nhập tên mạng ẩn" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"><label for="pass">Mật khẩu Wi-Fi</label><input id="pass" type="password" maxlength="63" autocomplete="new-password">
 <button id="join">Kết nối</button></form></section>
-<section><h2>Đồng hồ và màn hình</h2><p>Đặt giờ từ điện thoại khi chưa có Internet. Giờ hiển thị theo Việt Nam.</p>
-<button id="clock" class="secondary">Đồng bộ giờ</button><button class="secondary" id="rotate">Xoay 180°</button></section>
+<section id="displaySec"><h2>Hiển thị &amp; Âm thanh</h2>
+<label for="bright">Độ sáng màn hình: <b id="brightVal">65%</b></label>
+<input id="bright" type="range" min="10" max="100" step="5" value="65">
+<label for="vol">Âm lượng loa: <b id="volVal">70%</b></label>
+<input id="vol" type="range" min="0" max="100" step="10" value="70">
+<label for="themeSel">Bảng màu giao diện</label>
+<select id="themeSel">
+<option value="0">Đêm tím (Mặc định)</option>
+<option value="1">Biển sâu</option>
+<option value="2">Rừng thông</option>
+<option value="3">Hoàng hôn</option>
+<option value="4">Tối giản</option>
+</select>
+<label for="styleSel">Bố cục trang chính</label>
+<select id="styleSel">
+<option value="0">Cân bằng (Mặt Bin + Đồng hồ)</option>
+<option value="1">Đồng hồ lớn (Căn giữa)</option>
+<option value="2">Tối giản (Không nền núi)</option>
+</select>
+<div class="pair"><button id="saveDisp">Áp dụng</button><button id="beepBtn" class="secondary">Thử loa</button></div>
+<div class="pair"><button id="clock" class="secondary">Đồng bộ giờ</button><button id="rotate" class="secondary">Xoay 180°</button></div></section>
 <section id="deskSec"><h2>Tiện ích để bàn</h2>
 <label for="citySel">Thành phố thời tiết</label>
 <select id="citySel">
@@ -56,7 +75,7 @@ static const char PORTAL[] PROGMEM=R"HTML(<!doctype html>
 <details id="remote" hidden><summary>Cập nhật từ GitHub</summary><p><a href="https://github.com/Bin308/BinDesk/releases/latest" target="_blank" rel="noopener noreferrer">Xem bản phát hành trên GitHub</a></p>
 <p>Tải trực tiếp bản mới từ GitHub (cần ghép khóa 1 lần qua tệp _OTA.bin). Để trống ô bên dưới để dùng GitHub, hoặc nhập cổng tải riêng.</p>
 <input type="password" autocomplete="off" id="feed" aria-label="Đường dẫn riêng" placeholder="Để trống = GitHub (hoặc https://…workers.dev/…)"><button id="check" class="secondary">Kiểm tra bản mới</button></details></section>
-<footer>Bin Desk · ES3C40P</footer><output id="msg" aria-live="polite"></output>
+<footer id="foot">Bin Desk · ES3C40P</footer><output id="msg" aria-live="polite"></output>
 <script>
 const el=id=>document.getElementById(id);
 let busy=false;
@@ -142,6 +161,10 @@ el('network').onsubmit=e=>{e.preventDefault();const ss=el('ssid').value,pw=el('p
  if(n(ss)>32||n(pw)>63||(n(pw)&&n(pw)<8))return message('Tên mạng tối đa 32 byte. Mật khẩu từ 8 đến 63 byte hoặc để trống với mạng mở.');
  send('wifi',ss+'\n'+pw)};
 el('rotate').onclick=()=>send('rotate','1');
+el('beepBtn').onclick=()=>send('beep','1');
+const syncDispLabels=()=>{el('brightVal').textContent=el('bright').value+'%';el('volVal').textContent=+el('vol').value===0?'Đang tắt':el('vol').value+'%'};
+el('bright').oninput=el('vol').oninput=syncDispLabels;syncDispLabels();
+el('saveDisp').onclick=()=>send('display',[el('bright').value,el('vol').value,el('themeSel').value,el('styleSel').value].join('\t'));
 el('clock').onclick=()=>send('clock',String(Math.floor(Date.now()/1000)));
 el('upload').onclick=async()=>{
  let f=el('file').files[0];
@@ -168,6 +191,13 @@ fetch('/desk',{cache:'no-store'}).then(r=>r.text()).then(t=>{
  el('alarmTime').value=String(f[5]).padStart(2,'0')+':'+String(f[6]).padStart(2,'0');
  el('waterM').value=f[7];el('restM').value=f[8];
  el('nightOn').checked=f[9]==='1';el('nStart').value=f[10];el('nEnd').value=f[11];el('nLight').value=f[12];
+}).catch(()=>{});
+fetch('/display',{cache:'no-store'}).then(r=>r.text()).then(t=>{
+ if(!t.startsWith('DISP\t'))return;
+ const f=t.split('\t');if(f.length<5)return;
+ el('bright').value=f[1];el('vol').value=f[2];el('themeSel').value=f[3];el('styleSel').value=f[4];
+ syncDispLabels();
+ if(f[5])el('foot').textContent='Bin Desk · '+f[5];
 }).catch(()=>{});
 fetch('/mode',{cache:'no-store'}).then(r=>r.text()).then(t=>{el('wifi').hidden=t!=='ap';el('remote').hidden=t!=='lan';if(t==='ap')autoScan()}).catch(()=>message('Mở lại mục Wi-Fi trên Bin.'));
 </script></html>)HTML";

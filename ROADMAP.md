@@ -6,8 +6,8 @@ Mỗi giai đoạn là một bản firmware chạy độc lập, thử trên bo 
 |---|---|---|
 | v1.0 | Hoạt động ổn định trên phần cứng | Xong phần mềm (1.0.2), cần thử trên bo |
 | v1.1 | Bin có khuôn mặt và biểu cảm | Đã hoàn thành (1.1.3) |
-| v1.2 | Đồng hồ thông minh để bàn | Đang thử (1.2.0) |
-| v1.3 | Quản lý và cập nhật từ xa | Một phần đã có từ v1.0 |
+| v1.2 | Đồng hồ thông minh để bàn | Đã hoàn thành (1.2.0) |
+| v1.3 | Quản lý và cập nhật từ xa | Đang thử (1.3.0) |
 | v2.0 | Trò chuyện AI bằng giọng nói | Chưa làm |
 | v2.1 | Trí nhớ và tính cách | Chưa làm |
 | v3.0 | Trợ lý máy tính | Chưa làm |
@@ -42,11 +42,12 @@ Mỗi giai đoạn là một bản firmware chạy độc lập, thử trên bo 
 - [ ] Thử trên bo: độ chính xác thời tiết, âm lượng chuông báo thức/nhắc nhở
 
 ## v1.3: Quản lý thiết bị
-- [x] Trang quản lý trên điện thoại hoặc máy tính (PIN, 10 phút)
-- [x] Cấu hình Wi-Fi
-- [x] OTA có ký số, quay về bản trước nếu khởi động lỗi
-- [ ] Điều chỉnh âm lượng, độ sáng từ trang web
-- [ ] Đổi màu sắc và giao diện
+- [x] Trang quản lý trên điện thoại hoặc máy tính (PIN, 10 phút, hiển thị trạng thái phân vùng/PSRAM)
+- [x] Cấu hình Wi-Fi, thời tiết, báo thức, lịch nhắc và chế độ ban đêm từ trang quản lý
+- [x] Điều chỉnh âm lượng loa (0–100%, nút thử loa) và độ sáng màn hình từ web và trên Bin
+- [x] Đổi bảng màu (5 theme: Đêm tím, Biển sâu, Rừng thông, Hoàng hôn, Tối giản) và 3 bố cục trang chính (`Cân bằng`, `Đồng hồ lớn`, `Tối giản`)
+- [x] OTA cục bộ và OTA trực tiếp từ GitHub có ký số ECDSA P-256, tự quay về bản trước nếu khởi động lỗi
+- [ ] Thử trên bo: thanh trượt âm lượng/độ sáng, 5 bảng màu và 3 bố cục trang chính
 
 ## v2.0: Trợ lý giọng nói
 Chạm để nói, nhận diện tiếng Việt, AI qua máy chủ, đọc câu trả lời, biểu cảm khi nghe, suy nghĩ và trả lời, điều khiển tiện ích bằng giọng nói.
