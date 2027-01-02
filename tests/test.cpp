@@ -81,6 +81,11 @@ static void testConversation(){
     assert(!gate.heard&&gate.used<=6400&&gate.uploadSamples()==0);
   }
   assert(!gate.expired(29999)&&gate.expired(30000));
+  // Soft desk-distance speech (AC peak ~180..260 after DC removal) must trigger reliably
+  gate={};
+  for(int i=0;i<30;i++)assert(!feed(15));
+  for(int i=0;i<6;i++)assert(!feed(i%2?240:180));
+  assert(gate.heard&&gate.uploadSamples()>0);
   gate={};
   for(int i=0;i<1480;i++)assert(!feed(20));
   for(int i=0;i<6;i++)assert(!feed(i%2?1200:800));
@@ -94,7 +99,7 @@ static void testConversation(){
   gate={};
   for(unsigned i=0;i<400;i++)assert(feed(i%2?2200:1400)==(i==399));
   assert(gate.uploadSamples()==VoiceGate::maxSamples);
-  assert(endConversation(" Dừng trò chuyện!")&&endConversation("Tạm biệt Bin."));
+  assert(endConversation(" Dừng trò chuyện!")&&endConversation("Tạm biệt Bin.")&&endConversation("Thôi nghỉ đi."));
   assert(!endConversation("Đừng dừng trò chuyện")&&!endConversation("Tạm biệt Bin là gì?"));
 
   VoiceSession session;

@@ -399,7 +399,10 @@ inline void voiceTask(void *arg){
     else if(misses>=10){
       strlcpy(error,"Không đọc được micro",sizeof error);
       state=State::Failed;
-    }else state=State::Ended; // idle timeout, no network request
+    }else{
+      Serial.printf("Bin voice idle timeout (floor=%d maxPeak=%d)\n",gate.floor,gate.maxPeak);
+      state=State::Ended; // idle timeout, no network request
+    }
     vTaskDelete(nullptr);return;
   }
   uint32_t pcmLen=recorded*2;

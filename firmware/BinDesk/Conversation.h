@@ -6,10 +6,10 @@ namespace Bin {
 // speaks. The 30 s idle budget is wall time, independent of the 8 s WAV cap.
 struct VoiceGate {
   static constexpr unsigned frame=320, maxSamples=16000*8, timeoutMs=30000;
-  static constexpr unsigned onsetMs=120, endMs=700;
-  unsigned used=0, loudMs=0, quietMs=0;
+  static constexpr unsigned onsetMs=100, endMs=700;
+  unsigned used=0, loudMs=0, quietMs=0, frames=0;
   bool heard=false;
-  int floor=70, peak=0, low=32768, high=0;
+  int floor=25, peak=0, maxPeak=0, low=32768, high=0;
 
   bool expired(uint32_t elapsedMs) const { return !heard && elapsedMs>=timeoutMs; }
   // Accept one complete stereo DMA block. Return true when the WAV is ready.
@@ -33,20 +33,29 @@ struct VoiceGate {
       energy+=a;
       if(a>peak)peak=a;
     }
+    if(peak>maxPeak)maxPeak=peak;
     used+=frame;
+    ++frames;
     energy/=int(frame);
-    // Hysteresis keeps quieter syllables after onset. Reject DC, isolated
-    // knocks and a steady tone/fan that would otherwise cause repeated calls.
-    bool loud=peak>=600 && energy>=(heard?floor*2+35:floor*3+50);
+    // Calibrated for DC-removed ES8311 analog mic levels at desk distance (40-100 cm).
+    // Hysteresis keeps quieter syllables after onset; steady hum/fan adapts floor.
+    int pOn=floor*4+80, pHold=floor*3+40;
+    int eOn=floor*2+20, eHold=floor+floor/2+12;
+    int needPeak=heard?(pHold>95?pHold:95):(pOn>140?pOn:140);
+    int needEnergy=heard?(eHold>22?eHold:22):(eOn>32?eOn:32);
+    bool loud=peak>=needPeak && energy>=needEnergy;
     if(loud){
       quietMs=0;
       if(!heard){
         loudMs+=20;
         if(energy<low)low=energy;
         if(energy>high)high=energy;
-        if(loudMs>=onsetMs && high*10>=low*12)heard=true;
-        if(!heard&&loudMs>=240){
+        bool modulated=high*100>=low*108;
+        bool veryLoud=peak>=4000 && energy>=floor*8+400;
+        if(loudMs>=onsetMs && (modulated||veryLoud))heard=true;
+        if(!heard&&loudMs>=360){
           floor=(floor+energy)/2;
+          if(floor>1800)floor=1800;
           loudMs=0;low=32768;high=0;
         }
       }
@@ -54,8 +63,9 @@ struct VoiceGate {
       quietMs+=20;
     }else{
       loudMs=0;low=32768;high=0;
-      floor=(floor*15+energy)/16;
-      if(floor<55)floor=55;
+      int w=frames<=20?7:15;
+      floor=(floor*w+energy)/(w+1);
+      if(floor<12)floor=12;
       if(floor>1800)floor=1800;
     }
     return used==maxSamples || quietMs>=endMs;
@@ -72,9 +82,13 @@ inline bool endConversation(const char *text){
   while(*text==' ')++text;
   size_t n=strlen(text);
   while(n&&strchr(" .!?\r\n",text[n-1]))--n;
-  const char *phrases[]={"dừng trò chuyện","Dừng trò chuyện","kết thúc trò chuyện",
-                         "Kết thúc trò chuyện","tạm biệt Bin","Tạm biệt Bin",
-                         "tạm biệt bin","Tạm biệt bin"};
+  const char *phrases[]={
+    "dừng trò chuyện","Dừng trò chuyện",
+    "kết thúc trò chuyện","Kết thúc trò chuyện",
+    "tạm biệt Bin","Tạm biệt Bin","tạm biệt bin","Tạm biệt bin",
+    "tạm biệt","Tạm biệt","thôi nghỉ đi","Thôi nghỉ đi",
+    "nghỉ đi","Nghỉ đi","thôi nhé","Thôi nhé","bye","Bye"
+  };
   for(auto phrase:phrases)if(n==strlen(phrase)&&!memcmp(text,phrase,n))return true;
   return false;
 }
