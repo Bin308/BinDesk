@@ -77,7 +77,7 @@ struct MemoryStore {
 
   static bool ciContains(const char *hay,const char *needle){
     if(!hay||!needle||!*needle)return false;
-    auto low=[](unsigned char c)->unsigned char{return (c>='A'&&c<='Z')?unsigned char(c+32):c;};
+    auto low=[](uint8_t c)->uint8_t{return (c>='A'&&c<='Z')?uint8_t(c+32):c;};
     size_t nlen=strlen(needle);
     for(const char *p=hay;*p;++p){
       size_t i=0;
