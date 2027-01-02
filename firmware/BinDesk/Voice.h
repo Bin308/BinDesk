@@ -82,7 +82,8 @@ inline void playPcm(const int16_t *pcm,size_t totalSamples,uint32_t sampleRate,i
     if(!n16)continue;
     int peak=0;
     for(size_t i=0;i<n16;i++){
-      int32_t v=(int32_t(out16[i])*scale)/100;
+      // Hardware ES8311 DAC reg 0x32 handles user volume; apply +5 dB speech makeup gain cleanly.
+      int32_t v=(int32_t(out16[i])*9)/5;
       if(v>32767)v=32767;else if(v<-32768)v=-32768;
       stereo[2*i]=stereo[2*i+1]=int16_t(v);
       int a=abs(int(v));if(a>peak)peak=a;
@@ -369,7 +370,8 @@ inline void playLivePcmChunk(const int16_t *in24,size_t n24,int scale,
     size_t n16=Bin::resample24kTo16k(blk,usable,out16,202);
     int peak=0;
     for(size_t i=0;i<n16;i++){
-      int32_t v=(int32_t(out16[i])*scale)/100;
+      // Hardware ES8311 DAC reg 0x32 handles user volume; apply +5 dB speech makeup gain cleanly.
+      int32_t v=(int32_t(out16[i])*9)/5;
       if(v>32767)v=32767;else if(v<-32768)v=-32768;
       stereo[2*i]=stereo[2*i+1]=int16_t(v);
       int a=abs(int(v));if(a>peak)peak=a;
@@ -842,7 +844,7 @@ inline void voiceTask(void *arg){
                 uint32_t samples=want/2;
                 int peak=0;
                 for(uint32_t i=0;i<samples;i++){
-                  int32_t v=(int32_t(mono[i])*scale)/100;
+                  int32_t v=(int32_t(mono[i])*9)/5;
                   if(v>32767)v=32767;else if(v<-32768)v=-32768;
                   stereo[2*i]=stereo[2*i+1]=int16_t(v);
                   int a=abs(int(v));if(a>peak)peak=a;

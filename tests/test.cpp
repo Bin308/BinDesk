@@ -101,11 +101,12 @@ static void testConversation(){
   for(int i=0;i<6;i++)assert(!feed(i%2?1200:800));
   assert(gate.heard&&!gate.expired(31000)&&gate.used<=VoiceGate::frame*25);
   assert(pcm[gate.used-6*VoiceGate::frame]==42-800); // leading syllable preserved
-  for(int i=0;i<50;i++)assert(!feed(12)); // 1.0 s mid-sentence pause must NOT end turn
-  assert(!feed(950));
-  for(int i=0;i<74;i++)assert(!feed(5));
-  assert(feed(5)&&gate.heard&&gate.quietMs==1500);
-  assert(gate.uploadSamples()==gate.used-1340*16);
+  for(int i=0;i<40;i++)assert(!feed(12)); // 0.8 s mid-sentence pause must NOT end turn
+  assert(!feed(950)&&!feed(950)); // 40 ms speech resumption resets silence counter
+  // Room noise + isolated 20 ms noise spike must NOT prevent end-of-speech cutoff
+  for(int i=0;i<59;i++)assert(!feed(i==20?1200:35));
+  assert(feed(35)&&gate.heard&&gate.quietMs==1200);
+  assert(gate.uploadSamples()==gate.used-1040*16);
   gate={};
   for(unsigned i=0;i<600;i++)assert(feed(i%2?2200:1400)==(i==599));
   assert(gate.uploadSamples()==VoiceGate::maxSamples);

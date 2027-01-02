@@ -6,13 +6,13 @@ namespace Bin {
 // speaks. The 30 s idle budget is wall time, independent of the 8 s WAV cap.
 struct VoiceGate {
   static constexpr unsigned frame=320, maxSamples=16000*12, timeoutMs=30000;
-  static constexpr unsigned onsetMs=60, endMs=1500;
-  unsigned used=0, loudMs=0, quietMs=0, frames=0;
+  static constexpr unsigned onsetMs=60, endMs=1200;
+  unsigned used=0, loudMs=0, quietMs=0, resumeMs=0, frames=0;
   bool heard=false, manual=false;
-  int floor=12, peak=0, maxPeak=0, lastEnergy=0, low=32768, high=0;
+  int floor=12, peak=0, maxPeak=0, lastEnergy=0, speechEnergy=0, low=32768, high=0;
 
   bool expired(uint32_t elapsedMs) const { return !heard && elapsedMs>=timeoutMs; }
-  void forceStart(){ heard=true; manual=true; quietMs=0; }
+  void forceStart(){ heard=true; manual=true; quietMs=0; resumeMs=0; }
   // Accept one complete stereo DMA block. Return true when the WAV is ready.
   bool push(const int16_t *raw,int16_t *pcm){
     if(used>=maxSamples)return true;
@@ -40,28 +40,48 @@ struct VoiceGate {
     energy/=int(frame);
     lastEnergy=energy;
     // Calibrated for both quiet enclosed mics and noisy rooms on ES8311.
-    // Hysteresis keeps quieter syllables after onset; steady hum/fan adapts floor.
-    int pOn=floor*2+45, pHold=floor+floor/2+30;
-    int eOn=floor+floor/2+12, eHold=floor+floor/4+8;
-    int needPeak=heard?(pHold>45?pHold:45):(pOn>65?pOn:65);
-    int needEnergy=heard?(eHold>14?eHold:14):(eOn>20?eOn:20);
+    // Once speech starts, hold threshold adapts to the user's own voice level
+    // above room noise, and single 20 ms noise spikes cannot reset end-of-speech.
+    int pOn=floor*2+45;
+    int eOn=floor+floor/2+12;
+    int eBase=floor+floor*3/5+16;
+    int eRel=floor+(speechEnergy>floor?(speechEnergy-floor)/3:0);
+    int eHold=eBase>eRel?eBase:eRel;
+    int pHold=floor*2+45;
+    int needPeak=heard?(pHold>65?pHold:65):(pOn>65?pOn:65);
+    int needEnergy=heard?(eHold>22?eHold:22):(eOn>20?eOn:20);
     bool loud=peak>=needPeak && energy>=needEnergy;
     if(loud){
-      quietMs=0;
       if(!heard){
+        quietMs=0;
         loudMs+=20;
         if(energy<low)low=energy;
         if(energy>high)high=energy;
         bool modulated=high*100>=low*103;
         bool veryLoud=peak>=3000 && energy>=floor*5+250;
-        if(loudMs>=onsetMs && (modulated||veryLoud))heard=true;
+        if(loudMs>=onsetMs && (modulated||veryLoud)){
+          heard=true;
+          speechEnergy=high;
+        }
         if(!heard&&loudMs>=360){
           floor=(floor+energy)/2;
           if(floor>1800)floor=1800;
           loudMs=0;low=32768;high=0;
         }
+      }else{
+        if(speechEnergy==0)speechEnergy=energy;
+        else if(energy>speechEnergy)speechEnergy=(speechEnergy*3+energy)/4;
+        else speechEnergy=(speechEnergy*31+energy)/32;
+        if(quietMs<160){
+          quietMs=0;resumeMs=0;
+        }else{
+          resumeMs+=20;
+          if(resumeMs>=40){quietMs=0;resumeMs=0;}
+          else quietMs+=20; // ignore isolated 20 ms room noise pops
+        }
       }
     }else if(heard){
+      resumeMs=0;
       quietMs+=20;
     }else{
       loudMs=0;low=32768;high=0;
