@@ -53,11 +53,10 @@ struct Engine {
   // Look towards a point, coordinates relative to the face centre in face units (-1..1).
   void lookAt(float x,float y,uint64_t now){tx=clampf(x,-1,1);ty=clampf(y,-0.6f,0.6f);nextLook=now+1600;}
   static bool blinks(Expr e){return e==Expr::Neutral||e==Expr::Sad||e==Expr::Surprised||e==Expr::Sleepy;}
-  // hour: local hour 0..23, or -1 while the clock is not set.
-  Pose update(uint64_t now,int hour,bool online,bool configured){
+  // The same configured night window drives expressions and the backlight.
+  Pose update(uint64_t now,bool night,bool online,bool configured){
     float dt=float(now-last);last=now;if(dt>200)dt=200;
     uint64_t idle=now-lastTouch;
-    bool night=hour>=22||(hour>=0&&hour<6);
     if(!asleep&&!busy(now)&&idle>(night?5:20)*minute){asleep=true;tx=ty=0;}
     Expr base=asleep?Expr::Sleep:idle>(night?1:3)*minute?Expr::Sleepy:Expr::Neutral;
     if(!busy(now)){

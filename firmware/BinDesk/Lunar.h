@@ -65,8 +65,10 @@ inline int leapOffset(int a11,double tz){
 inline LunarDate convert(int dd,int mm,int yy,double tz=7.0){
   int dayNum=jdFromDate(dd,mm,yy);
   int k=int(floor((dayNum-2415021.076998695)/29.530588853));
-  int start=newMoonDay(k+1,tz);
-  if(start>dayNum)start=newMoonDay(k,tz);
+  // The mean lunation estimate can be one cycle early or late.
+  while(newMoonDay(k,tz)>dayNum)--k;
+  while(newMoonDay(k+1,tz)<=dayNum)++k;
+  int start=newMoonDay(k,tz);
   int a11=month11(yy,tz),b11=a11,lunarYear=yy;
   if(a11>=start){a11=month11(yy-1,tz);}
   else{lunarYear=yy+1;b11=month11(yy+1,tz);}

@@ -57,9 +57,9 @@ inline void fetchTask(void *arg){
       delete[] buf;
     }
   }
-  if(ok){failed=false;ready=true;}
-  else failed=true;
-  busy=false;
+  // The UI releases busy only after consuming this result, even on failure.
+  failed=!ok;
+  ready=true;
   vTaskDelete(nullptr);
 }
 inline bool start(float lat,float lon){

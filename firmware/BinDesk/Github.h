@@ -11,6 +11,7 @@
 #include <time.h>
 #include "Ota.h"
 namespace Github {
+constexpr const char *UP_TO_DATE="Bin đã ở phiên bản mới nhất";
 constexpr const char *REPO="Bin308/BinDesk";
 enum class State { Idle, Checking, Downloading, Done, UpToDate, Failed };
 std::atomic<State> state{State::Idle};
@@ -64,7 +65,7 @@ inline const char *downloadLatest(){
   uint32_t rel=0;char tag[20]{};
   if(const char *err=checkLatest(rel,tag,sizeof tag))return err;
   if(rel>BIN_RELEASE){strlcpy(latestTag,tag,sizeof latestTag);latestRelease=rel;}
-  if(rel<=BIN_RELEASE)return "Bin đã ở phiên bản mới nhất";
+  if(rel<=BIN_RELEASE)return UP_TO_DATE;
   auto *cur=new (std::nothrow) Redirect{};
   auto *next=new (std::nothrow) Redirect{};
   if(!cur||!next){delete cur;delete next;return "Thiếu bộ nhớ";}
@@ -129,7 +130,7 @@ inline void downloadTask(void*){
   Ota::percent=0;
   const char *err=downloadLatest();
   if(!err){state=State::Done;}
-  else if(!strcmp(err,"Bin đã ở phiên bản mới nhất")){state=State::UpToDate;}
+  else if(!strcmp(err,UP_TO_DATE)){state=State::UpToDate;}
   else{strlcpy(error,err,sizeof error);state=State::Failed;}
   vTaskDelete(nullptr);
 }
