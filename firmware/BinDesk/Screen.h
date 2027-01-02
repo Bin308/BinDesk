@@ -40,7 +40,7 @@ struct Ui {
        lunar[48]="",status[72]="Chưa kết nối",notice[112]="",details[100]="",digest[24]="",version[24]="",
        latest[20]="",alertTitle[64]="",alertSub[72]="",voiceReply[513]="",voiceUser[257]="",voiceNote[72]="";
   bool online=false,apOpen=false,web=false,touchOk=false,nvs=false,codec=false,flipped=false,paired=false,
-       nightActive=false,alertIsAlarm=false,weatherBusy=false,weatherFailed=false;
+       voiceDetected=false,nightActive=false,alertIsAlarm=false,weatherBusy=false,weatherFailed=false;
   int wifiCount=0,brightness=65,step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0,shift=0,toolTab=0,
       voiceMode=0,voiceLevel=0,voiceSec=0,voiceTick=0;
   Pose pose;
@@ -408,32 +408,42 @@ struct Ui {
         button(16,8,166,personaNames[ai.persona%personaCount],false,42);
         button(365,8,98,"Về",false,42);
         face(240,108,1,pose);
+        if(voiceMode>=1&&voiceMode<=4){
+          txt(273,29,voiceMode==1?"Micro bật":"Micro tắt",font15,voiceMode==1?ice:muted);
+        }
         if(voiceMode==1){
-          // Listening: live microphone sound-wave equalizer
-          int base=clampInt(voiceLevel,8,100);
-          const int wts[7]={35,60,85,100,85,60,35};
-          for(int i=0;i<7;i++){
-            int h=clampInt(8+base*wts[i]/280+((voiceTick+i*3)%5)*2,8,38);
-            g.box(164+i*24,186-h/2,12,h,6,i==3?pink:ice);
+          if(!voiceDetected&&voiceReply[0]){
+            wrapTxt(240,165,438,voiceNote[0]?1:2,21,voiceReply,font18,softWhite);
+            if(voiceNote[0])wrapTxt(240,188,440,1,18,voiceNote,font15,pink);
+          }else{
+            // Listening: live microphone sound-wave equalizer
+            int base=clampInt(voiceLevel,8,100);
+            const int wts[7]={35,60,85,100,85,60,35};
+            for(int i=0;i<7;i++){
+              int h=clampInt(8+base*wts[i]/280+((voiceTick+i*3)%5)*2,8,38);
+              g.box(164+i*24,186-h/2,12,h,6,i==3?pink:ice);
+            }
           }
-          snprintf(b,sizeof b,"Đang nghe... %ds",voiceSec);
+          snprintf(b,sizeof b,voiceDetected?"Đang nghe... %d / 8 giây":"Mời nói · Còn %d giây",voiceSec);
           txt(240,224,b,font18,ice);
-          button(16,252,212,"Hủy");button(242,252,222,"Gửi ngay",true);
+          button(16,252,212,"Kết thúc");
+          if(voiceDetected)button(242,252,222,"Gửi ngay",true);
+          else txt(351,279,"Tự gửi khi nói xong",font15,muted);
         }else if(voiceMode==2){
           txt(240,182,"Bin đang suy nghĩ...",font22,lavender);
           for(int i=0;i<3;i++)g.dot(216+i*24,218,(voiceTick%3==i)?7:4,(voiceTick%3==i)?ice:lightPanel);
-          button(120,252,240,"Hủy");
+          button(120,252,240,"Kết thúc");
         }else if(voiceMode==3){
           wrapTxt(240,174,444,3,23,voiceReply[0]?voiceReply:"Bin đang trả lời...",font18,softWhite);
-          button(120,252,240,"Dừng nói",true);
+          button(16,252,212,"Kết thúc");button(242,252,222,"Dừng nói",true);
         }else if(voiceMode==5){
           wrapTxt(240,178,444,2,24,voiceReply[0]?voiceReply:"Không kết nối được AI",font18,pink);
           txt(240,228,"Cài đặt > Wi-Fi > Trợ lý AI để nhập khóa Gemini",font15,muted);
           button(16,252,290,aiConfigured(ai)?"Thử lại":"Mở cài đặt AI",true);button(318,252,146,"Về");
         }else if(voiceMode==4){
-          wrapTxt(240,174,444,3,23,voiceReply[0]?voiceReply:"Xong rồi nhé!",font18,softWhite);
-          if(voiceNote[0])txt(240,232,voiceNote,font15,pink);
-          button(16,252,290,"Nói tiếp",true);button(318,252,146,"Về");
+          wrapTxt(240,165,438,2,21,voiceReply,font18,softWhite);
+          txt(240,224,"Sắp nghe tiếp...",font18,ice);
+          button(120,252,240,"Kết thúc");
         }else{
           txt(240,182,aiConfigured(ai)?"Chạm Nói chuyện để trò chuyện":"Chưa nhập khóa Gemini API",font18,lavender);
           snprintf(b,sizeof b,"Vai trò: %s · %s",personaNames[ai.persona%personaCount],voiceNames[ai.voice%voiceCount]);

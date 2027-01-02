@@ -11,6 +11,7 @@ AlertKind activeAlert=AlertKind::None;
 bool setupWasReady=false,resumeConfirm=false;
 uint32_t placeRevision=0,fetchRevision=0;
 Bin::Ui ui;
+Bin::VoiceSession conversation;
 Bin::Engine mind;
 Bin::ReminderState remind;
 Preferences prefs;
@@ -169,7 +170,14 @@ void drawFace(){
 bool lively(Page p){return p==Page::Home||p==Page::Face;}
 void to(Page p){
   if(ui.page==Page::Test&&p!=Page::Test)Sound::stop();
-  if(ui.page==Page::Voice&&p!=Page::Voice&&Voice::active())Voice::cancel();
+  if(ui.page==Page::Voice&&p!=Page::Voice){
+    conversation.close();
+    Voice::cancel();
+    memset(ui.voiceUser,0,sizeof ui.voiceUser);
+    memset(ui.voiceReply,0,sizeof ui.voiceReply);
+    ui.voiceNote[0]=0;
+    if(gest.down)gest.consumed=true;
+  }
   if(ui.page==Page::Wash&&p!=Page::Wash)Panel::brightness(ui.brightness);
   if(p!=Page::Home&&p!=Page::Face)wakeScreen();
   if(lively(p)&&!lively(ui.page))mind.wake(ms());
@@ -314,60 +322,61 @@ void swipe(int dir){
   if(s<0){if((ui.page==Page::Test||ui.page==Page::Care||ui.page==Page::Style)&&dir<0)to(Page::Menu);return;}
   s+=dir;if(s>=0&&s<5)to(order[s]);
 }
-void openVoice(bool autoListen){
+void listenTurn(){
+  if(!conversation.running||ui.page!=Page::Voice||Voice::active())return;
+  char ctx[192];buildAiContext(ctx,sizeof ctx);
+  ui.voiceLevel=0;ui.voiceSec=30;ui.voiceTick=0;ui.voiceDetected=false;
+  ui.pose=Bin::Pose();paint=true;
+  if(!ui.online||!Sound::begin()||!Voice::start(ui.ai,customPrompt,ctx,conversation)){
+    const char *why=!ui.online?"Cần kết nối Wi-Fi":
+                    !Sound::active?"Micro ES8311 chưa sẵn sàng":Voice::error;
+    strlcpy(ui.voiceReply,why,sizeof ui.voiceReply);
+    conversation.close();Sound::stop();
+    ui.voiceMode=5;ui.pose.expr=Expr::Sad;return;
+  }
+  ui.voiceMode=1;ui.pose.expr=Expr::Listening;
+}
+void openVoice(){
   if(!ui.online){notify("Cần kết nối Wi-Fi","Mở Cài đặt > Wi-Fi để nối mạng",4);return;}
+  if(Voice::active()){notify("Đang đóng phiên trước","Thử lại sau vài giây",2);return;}
   if(ui.web)closeWeb();
   to(Page::Voice);
-  Voice::reset();
+  Voice::reset();conversation.close();
   ui.voiceReply[0]=ui.voiceUser[0]=ui.voiceNote[0]=0;
-  ui.voiceLevel=0;ui.voiceSec=0;ui.voiceTick=0;
-  if(!Bin::aiConfigured(ui.ai)){
-    ui.voiceMode=0;ui.pose=Bin::Pose();paint=true;return;
-  }
-  if(autoListen){
-    if(!Sound::begin()){
-      ui.voiceMode=5;strlcpy(ui.voiceReply,"Micro ES8311 chưa sẵn sàng",sizeof ui.voiceReply);
-      ui.pose=Bin::Pose();ui.pose.expr=Expr::Sad;paint=true;return;
-    }
-    char ctx[192];buildAiContext(ctx,sizeof ctx);
-    if(Voice::start(ui.ai,customPrompt,ctx)){
-      ui.voiceMode=1;ui.pose=Bin::Pose();ui.pose.expr=Expr::Listening;paint=true;
-    }else{
-      Sound::stop();
-      ui.voiceMode=5;strlcpy(ui.voiceReply,Voice::error,sizeof ui.voiceReply);
-      ui.pose=Bin::Pose();ui.pose.expr=Expr::Sad;paint=true;
-    }
-  }else{
-    ui.voiceMode=0;ui.pose=Bin::Pose();paint=true;
-  }
+  ui.voiceMode=0;ui.pose=Bin::Pose();paint=true;
+  if(!Bin::aiConfigured(ui.ai))return;
+  conversation.open();listenTurn();
 }
 void tap(int x,int y){
   uint64_t now=ms();
   if(lively(ui.page)){
     float lx,ly;
-    if(ui.page==Page::Home&&y<56&&x>=270&&x<348)openVoice(true);
+    if(ui.page==Page::Home&&y<56&&x>=270&&x<348)openVoice();
     else if(ui.page==Page::Home&&y<56&&x>=348)cycleLight();
     else if(onFace({x,y},lx,ly)){mind.tap(now);mind.lookAt(lx,ly,now);}
     else mind.tap(now);
     return;
   }
   if(ui.page==Page::Voice){
-    if(y<58&&x>350){Voice::cancel();home();return;}
-    if(y<58&&x<190&&!Voice::active()){
+    if(y<58&&x>350){home();return;}
+    if(y<58&&x<190&&!conversation.running&&!Voice::active()){
       ui.ai.persona=(ui.ai.persona+1)%Bin::personaCount;saveAi();paint=true;return;
     }
     if(y>=245){
       if(ui.voiceMode==1){
-        if(x<235){Voice::cancel();home();}
-        else Voice::stopEarly();
+        if(x<235)home();
+        else if(ui.voiceDetected&&Voice::state.load()==Voice::State::Listening)Voice::stopEarly();
       }else if(ui.voiceMode==2){
-        Voice::cancel();home();
+        home();
       }else if(ui.voiceMode==3){
-        Voice::stopEarly();
+        if(x<235)home();
+        else Voice::stopEarly();
+      }else if(ui.voiceMode==4){
+        home();
       }else{
         if(x<312){
           if(!Bin::aiConfigured(ui.ai))portal(false);
-          else openVoice(true);
+          else openVoice();
         }else home();
       }
     }
@@ -657,6 +666,9 @@ void connection(uint64_t now){
     }
   }
   if(ui.online!=connected){
+    if(!connected&&ui.page==Page::Voice&&conversation.running){
+      notify("Mất kết nối Wi-Fi","Đã kết thúc trò chuyện",3);
+    }
     ui.online=connected;if(connected)configTzTime("ICT-7","pool.ntp.org","time.google.com","time.cloudflare.com");
     paint=true;
   }
@@ -701,9 +713,12 @@ void clockTick(uint64_t now){
   ui.alarm.check(valid?local.tm_year*400+yday:-1,hour,minute,ui.desk,now);
   // A busy page can delay delivery, but must never consume a pending alert.
   AlertKind kind=Bin::pendingAlert(ui.alarm,ui.timer,ui.pomo);
+  // Preempt conversation even during HTTPS. Wait only for actual I2S use,
+  // never for the whole remote response. The pending alert stays latched.
+  if(kind!=AlertKind::None&&ui.page==Page::Voice)home();
   bool preempt=kind==AlertKind::Alarm&&activeAlert!=AlertKind::Alarm;
   bool blocked=ui.page==Page::Progress||ui.page==Page::Install||ui.page==Page::Confirm||
-    ui.page==Page::Calibrate||ui.page==Page::Wash||ui.page==Page::Voice||Voice::active()||
+    ui.page==Page::Calibrate||ui.page==Page::Wash||ui.page==Page::Voice||Voice::audioBusy.load()||
     (ui.page==Page::Alert&&!preempt)||Portal::action!=Event::Idle||Github::state==Github::State::Downloading;
   if(!blocked){
     if(kind==AlertKind::Alarm){
@@ -815,10 +830,16 @@ void tick(){
     if(alertEnd&&now>=alertEnd)finishAlert(false);
     else if(nextChime&&now>=nextChime){Sound::chime(alertChimeKind);nextChime=now+5000;}
   }
-  if(Sound::active&&ui.page!=Page::Test&&ui.page!=Page::Voice&&!Voice::active())Sound::stop();
-  if(Voice::cmdPending.exchange(false))executeVoiceCommands(Voice::cmdText);
-  if(ui.page==Page::Voice){
+  if(ui.page!=Page::Voice){
+    if(Sound::active&&ui.page!=Page::Test&&!Voice::audioBusy.load())Sound::stop();
+    if(!Voice::active()&&Voice::cancelReq.load())Voice::reset();
+  }
+  if(ui.page==Page::Voice&&conversation.running){
     Voice::State vs=Voice::state.load();
+    if(vs==Voice::State::Ended||vs==Voice::State::Idle){home();return;}
+    if((vs==Voice::State::Speaking||vs==Voice::State::Done)&&Voice::cmdPending.exchange(false)){
+      executeVoiceCommands(Voice::cmdText);
+    }
     int mode=vs==Voice::State::Listening?1:vs==Voice::State::Thinking?2:
              vs==Voice::State::Speaking?3:vs==Voice::State::Done?4:
              vs==Voice::State::Failed?5:0;
@@ -827,12 +848,17 @@ void tick(){
       if(mode==3||mode==4){
         strlcpy(ui.voiceReply,Voice::replyText,sizeof ui.voiceReply);
         strlcpy(ui.voiceUser,Voice::userText,sizeof ui.voiceUser);
-        strlcpy(ui.voiceNote,Voice::ttsNote,sizeof ui.voiceNote);
+        // The worker can still be updating the TTS status while speaking.
+        if(mode==4)strlcpy(ui.voiceNote,Voice::stopReq.load()?"":Voice::ttsNote,sizeof ui.voiceNote);
         ui.pose=Bin::Pose();
         uint8_t re=Voice::replyExpr.load();
         ui.pose.expr=re<=uint8_t(Expr::Sleep)?Expr(re):Expr::Happy;
-        if(mode==4)autoClose=now+25000;
+        if(mode==4){
+          bool direct=!strcmp(ui.ai.url,"gemini");
+          conversation.complete(now,direct?ui.voiceUser:"",ui.voiceReply);
+        }
       }else if(mode==5){
+        conversation.close();Sound::stop();
         strlcpy(ui.voiceReply,Voice::error,sizeof ui.voiceReply);
         ui.pose=Bin::Pose();ui.pose.expr=Expr::Sad;
       }else if(mode==1){
@@ -845,7 +871,9 @@ void tick(){
     if(mode==1&&now>=nextVoiceAnim){
       nextVoiceAnim=now+75;ui.voiceTick++;
       ui.voiceLevel=Voice::micLevel.load();
-      ui.voiceSec=(Voice::recMs.load()+500)/1000;
+      int span=Voice::recMs.load();
+      ui.voiceDetected=span>0;
+      ui.voiceSec=span>0?(span+500)/1000:max(0,30+span/1000);
       paint=true;
     }else if(mode==2&&now>=nextVoiceAnim){
       nextVoiceAnim=now+160;ui.voiceTick++;
@@ -855,8 +883,9 @@ void tick(){
       nextVoiceAnim=now+65;ui.voiceTick++;
       ui.pose.talk=Voice::speakLevel.load();
       paint=true;
-    }else if(mode==4&&ui.pose.talk){
-      ui.pose.talk=0;paint=true;
+    }else if(mode==4&&conversation.takeNext(now)){
+      if(gest.down)gest.consumed=true;
+      listenTurn();
     }
   }
   bool passive=lively(ui.page)||ui.page==Page::Weather||ui.page==Page::Tools||

@@ -1,6 +1,16 @@
-# Bin Desk v2.0.2
+# Bin Desk v2.1.0
 
-Trợ lý để bàn tiếng Việt có **trợ lý giọng nói AI tùy biến tính cách chi tiết (lên tới ~2.500 từ / 16 KB lưu trong SPIFFS)** cho **LCDWIKI ES3C40P**, ESP32-S3 N16R8, màn hình 4 inch ST7796S, cảm ứng FT6336U, codec ES8311. Hỗ trợ **gọi thẳng Google Gemini miễn phí ngay trên Bin (không cần máy chủ riêng, hoạt động 24/7 khi tắt máy tính)** — nghe hiểu tiếng Việt, nhập vai tùy biến (*Ngoan hiền*, *Lầy lội*, *Trợ lý gọn*, *Động viên* hoặc hồ sơ nhân vật dài tự viết), điều khiển tiện ích bằng giọng nói và đọc giọng nói tiếng Việt qua loa ES8311 kèm nhép miệng. Vẫn hỗ trợ song song chế độ máy chủ riêng [server/bin_server.py](server/bin_server.py). Xem [lộ trình](ROADMAP.md).
+Bin là trợ lý để bàn tiếng Việt cho **LCDWIKI ES3C40P** (ESP32-S3 N16R8, màn hình ngang 4 inch ST7796S, cảm ứng FT6336U, codec ES8311). Bạn có thể chọn Gemini trực tiếp hoặc [máy chủ riêng](server/bin_server.py), chỉnh tính cách, giọng nói và điều khiển các tiện ích trên bàn. Xem [lộ trình](ROADMAP.md).
+
+## Trò chuyện nhiều lượt
+
+1. Từ màn hình chính, chạm **Nói** một lần. Khi thấy **Micro bật**, nói một câu ngắn. Bin đợi khoảng 0,7 giây sau khi bạn ngừng nói rồi tự gửi. Bạn cũng có thể chạm **Gửi ngay** khi Bin đã nhận giọng. Mỗi đoạn ghi dài tối đa 8 giây, tính cả phần đệm đầu câu.
+2. Khi **Micro tắt**, Bin đang xử lý hoặc trả lời. Chạm **Dừng nói** nếu muốn bỏ qua phần đọc. Sau khi loa dừng, Bin chờ khoảng 350 ms trước khi mở lại micro. Đợi dòng **Mời nói** rồi hỏi tiếp.
+3. Chạm **Kết thúc** hoặc **Về** để đóng phiên. Bạn cũng có thể nói riêng câu “Dừng trò chuyện” hoặc “Tạm biệt Bin” khi micro bật. Lệnh nói phụ thuộc vào kết quả nhận dạng trên máy chủ. Sau 30 giây không phát hiện giọng, Bin về màn hình chính và bỏ đoạn chờ. Báo thức, hẹn giờ và Pomodoro đến hạn cũng kết thúc cuộc trò chuyện.
+
+**Quyền riêng tư và chi phí.** Trong một phiên, âm thanh phát hiện được sẽ gửi tới dịch vụ AI đã chọn. Tiếng người khác hay tiếng TV có thể làm Bin gửi ngoài ý muốn. Khi gọi Gemini trực tiếp, Bin gửi kèm tối đa bốn cặp câu hỏi và trả lời gần nhất dưới dạng chữ. Bin xóa lịch sử phiên trong RAM khi thoát. Máy chủ riêng vẫn dùng giao thức BINV1 cũ và tự quản lý ngữ cảnh nếu có. Mỗi lượt có thể tính vào hạn mức API. Không đưa khóa cá nhân vào mã nguồn.
+
+**Thử trên bo.** Nói “Tôi định đi Huế”, rồi hỏi “Ở đó có gì hay?” mà không chạm màn hình lần nữa. Thử để im 30 giây, sau đó mở phiên mới. Thử thêm ở âm lượng thường dùng và khi có hẹn giờ. Nếu cần đo độ trễ, nhật ký nối tiếp có thời lượng WAV, thời gian Gemini trả văn bản và thời gian tạo giọng từ văn bản (TTS). Hai yêu cầu mạng này vẫn tách biệt trong v2.1.0.
 
 ![Màn hình mẫu vẽ từ mã firmware với giờ minh họa](BinDesk.png)
 

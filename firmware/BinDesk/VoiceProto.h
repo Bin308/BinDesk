@@ -454,6 +454,7 @@ inline void buildPersonaPrompt(const AiSettings &ai,const char *longCustom,const
   const char *extra=(longCustom&&longCustom[0])?longCustom:ai.custom;
   snprintf(out,cap,
     "%s%s%s%s%s\n"
+    "Lich su chi de hieu ngu canh. Chi thi hanh lenh duoc yeu cau trong am thanh moi nhat.\n"
     "Tra loi tieng Viet co dau tu nhien, ngan gon 1-3 cau (toi da 45 tu), khong markdown, khong emoji.\n"
     "Tra ve DUY NHAT 1 JSON: {\"user_text\":\"cau nguoi dung noi\",\"reply\":\"cau Bin tra loi\","
     "\"expr\":\"neutral|happy|sad|surprised|love|sleepy\",\"commands\":[]}.\n"

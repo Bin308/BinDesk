@@ -1,3 +1,4 @@
+#include "../firmware/BinDesk/Conversation.h"
 #include "../firmware/BinDesk/Screen.h"
 #include "../firmware/BinDesk/Package.h"
 #include "../firmware/BinDesk/Settings.h"
@@ -67,7 +68,63 @@ static void testPicker(){
   p.close(r);assert(!p.rows[0]);
   puts("Wi-Fi picker: initial scan, cache, refresh, passive retry, errors, cancellation and bounds passed.");
 }
+static void testConversation(){
+  std::vector<int16_t> pcm(VoiceGate::maxSamples);
+  int16_t block[VoiceGate::frame*2]{};
+  VoiceGate gate;
+  auto feed=[&](int amplitude){
+    for(unsigned i=0;i<VoiceGate::frame;i++)block[2*i]=int16_t(42+(i%2?amplitude:-amplitude));
+    return gate.push(block,pcm.data());
+  };
+  for(int i=0;i<1500;i++){
+    assert(!feed(i==255?6000:i<400?0:i<800?80:800)); // silence, isolated click, hum
+    assert(!gate.heard&&gate.used<=6400&&gate.uploadSamples()==0);
+  }
+  assert(!gate.expired(29999)&&gate.expired(30000));
+  gate={};
+  for(int i=0;i<1480;i++)assert(!feed(20));
+  for(int i=0;i<6;i++)assert(!feed(i%2?1200:800));
+  assert(gate.heard&&!gate.expired(31000)&&gate.used<=VoiceGate::frame*25);
+  assert(pcm[gate.used-6*VoiceGate::frame]==42-800); // leading syllable preserved
+  for(int i=0;i<25;i++)assert(!feed(12)); // mid-sentence pause
+  assert(!feed(950));
+  for(int i=0;i<34;i++)assert(!feed(5));
+  assert(feed(5)&&gate.heard&&gate.quietMs==700);
+  assert(gate.uploadSamples()==gate.used-540*16);
+  gate={};
+  for(unsigned i=0;i<400;i++)assert(feed(i%2?2200:1400)==(i==399));
+  assert(gate.uploadSamples()==VoiceGate::maxSamples);
+  assert(endConversation(" Dừng trò chuyện!")&&endConversation("Tạm biệt Bin."));
+  assert(!endConversation("Đừng dừng trò chuyện")&&!endConversation("Tạm biệt Bin là gì?"));
+
+  VoiceSession session;
+  char out[VoiceSession::historyCap]{};
+  session.open();
+  session.complete(100,"Câu đầu","Câu trả lời");
+  session.complete(110,"lặp","lặp");
+  assert(!session.takeNext(449)&&session.takeNext(450)&&!session.takeNext(451)&&session.count==1);
+  for(unsigned i=1;i<=4;i++){
+    session.complete(1000*i,"Ở \"Huế\"?","Nắng.\nMưa\\gió.");
+    assert(session.takeNext(1000*i+350));
+  }
+  assert(session.count==4&&session.serialize(out,sizeof out)&&!strstr(out,"Câu đầu"));
+  assert(strstr(out,R"({"role":"user","parts":[{"text":"Ở \"Huế\"?"}]},{"role":"model","parts":[{"text":"Nắng.\nMưa\\gió."}]},)")==out);
+  assert(!session.serialize(out,20));
+  std::string q(256,'"'),a(512,'\\');
+  for(int i=0;i<4;i++){
+    session.complete(i,q.c_str(),a.c_str());
+    assert(session.takeNext(500));
+  }
+  assert(session.serialize(out,sizeof out));
+  session.complete(100,"x","y");
+  session.close(); // exit, network loss or pending alarm during rearm
+  session.complete(101,"late","reply");
+  assert(!session.takeNext(600)&&!session.running&&session.count==0&&session.serialize(out,sizeof out)&&!out[0]);
+  assert(session.turns[0].question[0]==0&&session.turns[3].answer[0]==0);
+  puts("Voice: idle gate, onset, pause, cutoff, holdoff, bounded context, escaping and exit passed.");
+}
 int main(){
+  testConversation();
   testPicker();
   assert(axisMask(255,255)==0);
   for(bool flipped:{false,true}){
@@ -347,7 +404,12 @@ int main(){
       ui.voiceMode=vm;ui.voiceLevel=65;ui.voiceSec=3;ui.voiceTick=vm;
       ui.pose=Pose();ui.pose.expr=vm==1?Expr::Listening:vm==2?Expr::Thinking:vm==3?Expr::Happy:Expr::Neutral;
       ui.pose.talk=vm==3?70:0;
-      run(Page::Voice,vm==3?"voice.ppm":nullptr);
+      run(Page::Voice,vm==3?"voice.ppm":vm==1?"voice-next.ppm":nullptr);
+      if(vm==1){
+        ui.voiceDetected=true;
+        run(Page::Voice,"voice-record.ppm");
+        ui.voiceDetected=false;
+      }
     }
     ui.ai={};
   }
