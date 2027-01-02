@@ -147,33 +147,38 @@ struct WsReader {
 };
 
 // Build natural conversational system prompt for Gemini Live (speaks directly, no JSON output).
-inline void buildLiveSystemPrompt(const AiSettings &ai,const char *longCustom,const char *context,char *out,size_t cap){
+inline void buildLiveSystemPrompt(const AiSettings &ai,const char *longCustom,const char *context,
+                                  char *out,size_t cap,const char *memories=nullptr,bool memoryOn=false){
   static const char *roles[personaCount]={
     "Ban la Bin, tro ly de ban nho nhan, ngoan hien, le phep, diu dang va am ap. Xung Bin hoac em.",
     "Ban la Bin, tro ly de ban sieu lay loi, hai huoc, ca khia nhe duyen dang kieu ban than Gen Z. "
-    "Hay noi bang giong dieu tinh nghich, tre trung, nhieu bieu cam, co nhip dieu vui nhon, thỉnh thoang cuoi khe hoac nhan giong treu choc nhung van lam chuan moi lenh.",
+    "Hay noi bang giong dieu tinh nghich, tre trung, nhieu bieu cam, co nhip dieu vui nhon, thinh thoang cuoi khe hoac nhan giong treu choc nhung van lam chuan moi lenh.",
     "Ban la Bin, tro ly cong viec chuyen nghiep, ngan gon, di thang vao trong tam, ro rang va lich su.",
     "Ban la Bin, nguoi ban de ban giau nang luong tich cuc, luon co vu, khen ngoi va tiep suc.",
     "Ban la Bin, tro ly de ban tieng Viet linh hoat, nhap vai tron ven theo mo ta tinh cach chi tiet cua nguoi dung."
   };
   const char *base=roles[ai.persona%personaCount];
   const char *extra=(longCustom&&longCustom[0])?longCustom:ai.custom;
+  const char *mem=(memories&&memories[0])?memories:"";
   snprintf(out,cap,
-    "%s%s%s%s%s\n"
+    "%s%s%s%s%s%s%s\n"
     "Hay tro chuyen bang tieng Viet tu nhien, ro rang, ngan gon 1-3 cau.\n"
     "Khi nguoi dung yeu cau dieu khien tien ich tren Bin (hen gio, Pomodoro, bao thuc, do sang, am luong, "
-    "bang mau, bo cuc, che do dem, nhac uong nuoc/nghi mat, cap nhat thoi tiet), hay goi ham bin_cmd.",
+    "bang mau, bo cuc, che do dem, nhac uong nuoc/nghi mat, cap nhat thoi tiet)%s, hay goi ham bin_cmd.",
     base,
     extra[0]?"\nMo ta vai tro va tinh cach chi tiet:\n":"",extra,
-    (context&&context[0])?"\nTrang thai Bin: ":"",context?context:"");
+    mem[0]?"\nKy uc da luu ve nguoi dung:\n":"",mem,
+    (context&&context[0])?"\nTrang thai Bin: ":"",context?context:"",
+    memoryOn?" hoac khi nguoi dung bao nho/quen thong tin ve ho (mem:add:<ngan gon>, mem:del:<tu khoa>, mem:clear)":"");
 }
 
 // Build initial BidiGenerateContentSetup JSON frame.
 inline size_t buildLiveSetup(const char *model,const AiSettings &ai,const char *longCustom,
                              const char *context,char *out,size_t outCap,
-                             char *sysScratch,size_t sysCap,char *escScratch,size_t escCap){
+                             char *sysScratch,size_t sysCap,char *escScratch,size_t escCap,
+                             const char *memories=nullptr,bool memoryOn=false){
   if(!model||!out||!outCap||!sysScratch||!escScratch)return 0;
-  buildLiveSystemPrompt(ai,longCustom,context,sysScratch,sysCap);
+  buildLiveSystemPrompt(ai,longCustom,context,sysScratch,sysCap,memories,memoryOn);
   jsonEscape(sysScratch,escScratch,escCap);
   const char *vName=geminiVoiceNames[ai.voice%voiceCount];
   int n=snprintf(out,outCap,
@@ -188,14 +193,16 @@ inline size_t buildLiveSetup(const char *model,const AiSettings &ai,const char *
     "\"inputAudioTranscription\":{},"
     "\"outputAudioTranscription\":{},"
     "\"tools\":[{\"functionDeclarations\":[{\"name\":\"bin_cmd\","
-      "\"description\":\"Dieu khien tien ich tren Bin Desk\","
+      "\"description\":\"Dieu khien tien ich va ky uc tren Bin Desk\","
       "\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"cmd\":{\"type\":\"STRING\","
       "\"description\":\"Lenh hop le: timer:<60..5940>, timer:stop, timer:reset, pomo:start, pomo:pause, "
       "pomo:next, pomo:reset, alarm:on:HH:MM, alarm:off, bright:<10..100>, vol:<0..100>, theme:<0..4>, "
-      "style:<0..2>, night:on, night:off, water:<0..180>, rest:<0..180>, weather:refresh\"}},"
+      "style:<0..2>, night:on, night:off, water:<0..180>, rest:<0..180>, weather:refresh, "
+      "expr:<neutral|happy|sad|surprised|love|sleepy>%s\"}},"
       "\"required\":[\"cmd\"]}}]}]"
     "}}",
-    model,vName,escScratch);
+    model,vName,escScratch,
+    memoryOn?", mem:add:<thong tin ngan>, mem:del:<tu khoa>, mem:clear":"");
   if(n<=0||size_t(n)>=outCap)return 0;
   return size_t(n);
 }
@@ -261,7 +268,7 @@ struct LiveEvent {
   bool hasToolCall=false;
   char toolId[64]{};
   char toolName[32]{};
-  char toolCmd[64]{};
+  char toolCmd[136]{};
   char inputText[160]{};
   char outputText[256]{};
   size_t pcmBytes=0; // decoded 24 kHz 16-bit mono PCM written into pcmOut

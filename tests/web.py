@@ -32,10 +32,14 @@ with sync_playwright() as pw:
      if len(reads)==3:return self.answer(b"DESK\ttruncated")
      return self.answer(("DESK\tHuế\t16.4637\t107.5909\t1\t6\t3\t45\t60\t1\t20\t6\t8\n"
                          "DISP\t75\t30\t2\t1\tES3C40P\n"
-                         "AI\thttp://192.168.1.9:8787\t1\t1\t0\tLầy lội bạn thân\ndòng thừa của bản xem trước cũ").encode())
+                         "AI\thttp://192.168.1.9:8787\t1\t1\t0\tLầy lội bạn thân\ndòng thừa của bản xem trước cũ\n"
+                         "PREF\t1\t1\t0\t1").encode())
     if self.path=="/prompt":
      if self.headers.get("X-Bin-Pin")!='012346':return self.answer(b"Wrong PIN",status=403)
      return self.answer("Dòng 1: Lầy lội\nDòng 2: Thích in 3D".encode())
+    if self.path=="/memory":
+     if self.headers.get("X-Bin-Pin")!='012346':return self.answer(b"Wrong PIN",status=403)
+     return self.answer("Tên tôi là Bin\nThích in 3D Bambu Lab".encode())
     if self.path in ("/display","/desk"):errors.append("legacy config read")
     if self.path=="/mode":return self.answer(mode.encode())
     self.answer(page_src.encode(),"text/html")
@@ -55,6 +59,8 @@ with sync_playwright() as pw:
      fail_save.pop()
      return self.answer(b"NVS error",status=500)
     if self.path=='/prompt':return self.answer(b"PROMPT_OK")
+    if self.path=='/memory':return self.answer(b"MEM_OK")
+    if self.path=='/aiprefs':return self.answer(b"PREF_OK")
     self.answer(b"OK")
   srv=ThreadingHTTPServer(("127.0.0.1",0),Handler)
   Thread(target=srv.serve_forever,daemon=True).start()
@@ -152,6 +158,19 @@ with sync_playwright() as pw:
   assert page.locator('#aiTokNote').text_content()=='Đã lưu mã' and page.input_value('#aiTok')==''
   page.select_option('#aiMode','gemini')
   expect_post('saveAi','ai',b'gemini\t\t\t\t')
+  page.wait_for_function("document.querySelector('#memCount').textContent==='2 / 32'")
+  page.select_option('#micSens','0');page.check('#micMute')
+  expect_post('savePrefs','aiprefs',b'\t0\t1\t','PREF_OK')
+  page.fill('#memInput','Uống cà phê sáng')
+  expect_post('memAdd','memory','Tên tôi là Bin\nThích in 3D Bambu Lab\nUống cà phê sáng'.encode(),'MEM_OK')
+  assert page.locator('#memCount').text_content()=='3 / 32'
+  page.locator('#memList button').first.click()
+  page.wait_for_function("document.querySelector('#memCount').textContent==='2 / 32'")
+  assert posted.pop()==('memory','012346','Thích in 3D Bambu Lab\nUống cà phê sáng'.encode())
+  page.click('#memClear')
+  page.wait_for_function("document.querySelector('#memCount').textContent==='0 / 32'")
+  assert posted.pop()==('memory','012346',b'')
+  assert page.evaluate("document.documentElement.scrollWidth <= 360")
   if mode=='lan':
    page.click('#remote summary')
    expect_post('check','check',b'github')

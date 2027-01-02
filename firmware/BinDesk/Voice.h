@@ -14,6 +14,7 @@
 #include <time.h>
 #include "Sound.h"
 #include "Conversation.h"
+#include "Memory.h"
 #include "LiveClient.h"
 namespace Voice {
 enum class State : uint8_t { Idle, Listening, Thinking, Speaking, Done, Failed, Ended };
@@ -30,9 +31,12 @@ struct Job {
   Bin::AiSettings ai;
   char context[192];
   int volume=0;
+  uint8_t micSens=1;
+  bool memoryOn=false;
   char *history=nullptr;
   char *longPrompt=nullptr; // PSRAM copy of up to 16 KB custom persona
-  ~Job(){free(longPrompt);free(history);}
+  char *memories=nullptr;   // PSRAM snapshot of long-term memories (up to 4 KB)
+  ~Job(){free(longPrompt);free(history);free(memories);}
 };
 
 inline bool readExact(esp_http_client_handle_t c,uint8_t *dst,size_t n){
@@ -122,7 +126,8 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
   ttsNote[0]=0;
   // 1. Build JSON request for Gemini Flash in PSRAM (supports up to 16 KB persona).
   size_t customLen=job.longPrompt?strlen(job.longPrompt):strlen(job.ai.custom);
-  size_t sysCap=customLen+1536;
+  size_t memLen=job.memories?strlen(job.memories):0;
+  size_t sysCap=customLen+memLen+1664;
   size_t escCap=sysCap*2+64;
   size_t b64Cap=((totalWav+2)/3)*4+16;
   const char *previous=job.history?job.history:"";
@@ -134,7 +139,7 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
     free(reqBuf);free(sysPrompt);free(escPrompt);
     return "Thiếu PSRAM gọi Gemini";
   }
-  Bin::buildPersonaPrompt(job.ai,job.longPrompt,job.context,sysPrompt,sysCap);
+  Bin::buildPersonaPrompt(job.ai,job.longPrompt,job.context,sysPrompt,sysCap,job.memories,job.memoryOn);
   Bin::jsonEscape(sysPrompt,escPrompt,escCap);
   free(sysPrompt);
   int headLen=snprintf(reqBuf,reqCap,
@@ -490,9 +495,10 @@ inline const char *runGeminiLive(const Job &job){
     job.ai.token);
 
   size_t customLen=job.longPrompt?strlen(job.longPrompt):strlen(job.ai.custom);
-  size_t sysCap=customLen+1024;
+  size_t memLen=job.memories?strlen(job.memories):0;
+  size_t sysCap=customLen+memLen+1280;
   size_t escCap=sysCap*2+64;
-  size_t setupCap=escCap+2048;
+  size_t setupCap=escCap+2200;
   bool connected=false;
   const char *err="Không kết nối được Gemini Live";
   uint64_t connT0=esp_timer_get_time();
@@ -516,7 +522,8 @@ inline const char *runGeminiLive(const Job &job){
     char *escBuf=(char*)ps_malloc(escCap);
     size_t setupLen=(setupBuf&&sysBuf&&escBuf)?
       Bin::Live::buildLiveSetup(liveModels[idx],job.ai,job.longPrompt,job.context,
-                                setupBuf,setupCap,sysBuf,sysCap,escBuf,escCap):0;
+                                setupBuf,setupCap,sysBuf,sysCap,escBuf,escCap,
+                                job.memories,job.memoryOn):0;
     free(sysBuf);free(escBuf);
     bool sent=setupLen>0&&ws.sendText(setupBuf,setupLen,cancelReq);
     free(setupBuf);
@@ -579,6 +586,7 @@ inline const char *runGeminiLive(const Job &job){
     }
 
     Bin::VoiceGate gate;
+    gate.sens=job.micSens;
     size_t sentSamples=0;
     uint64_t began=esp_timer_get_time();
     int misses=0, pollDiv=0;
@@ -683,7 +691,10 @@ inline const char *runGeminiLive(const Job &job){
 
       Bin::Live::parseLiveEvent(reinterpret_cast<const char*>(msg.data),ev,pcmOut,pcmOutCap);
       if(ev.inputText[0])Bin::Live::appendTranscript(userText,sizeof userText,ev.inputText);
-      if(ev.outputText[0])Bin::Live::appendTranscript(replyText,sizeof replyText,ev.outputText);
+      if(ev.outputText[0]){
+        Bin::Live::appendTranscript(replyText,sizeof replyText,ev.outputText);
+        replyExpr=uint8_t(Bin::inferExpr(replyText,Bin::Expr(replyExpr.load())));
+      }
 
       if(ev.hasToolCall){
         Bin::VoiceAction va;
@@ -765,6 +776,7 @@ inline void voiceTask(void *arg){
   int16_t *pcm=reinterpret_cast<int16_t*>(wav+44);
   int16_t raw[Bin::VoiceGate::frame*2]{};
   Bin::VoiceGate gate;
+  gate.sens=job->micSens;
   micLevel=0;recMs=0;
   // Remove queued audio from the previous playback, without waiting for new frames.
   for(int i=0;i<16&&!cancelReq.load();i++){
@@ -943,9 +955,14 @@ inline void voiceTask(void *arg){
   vTaskDelete(nullptr);
 }
 
-inline bool start(const Bin::AiSettings &ai,const char *longCustom,const char *context,const Bin::VoiceSession &session){
+inline bool start(const Bin::AiSettings &ai,const Bin::AiPrefs &ap,const char *longCustom,
+                  const char *memPrompt,const char *context,const Bin::VoiceSession &session){
   State st=state.load();
   if(st==State::Listening||st==State::Thinking||st==State::Speaking)return false;
+  if(ap.micMute){
+    strlcpy(error,"Micro đang tắt riêng tư",sizeof error);
+    state=State::Failed;return false;
+  }
   if(!Bin::aiConfigured(ai)){
     strlcpy(error,Bin::isGeminiUrl(ai.url)?"Chưa nhập Gemini API key":"Chưa cấu hình trợ lý AI",sizeof error);
     state=State::Failed;return false;
@@ -957,6 +974,8 @@ inline bool start(const Bin::AiSettings &ai,const char *longCustom,const char *c
   }
   job->ai=ai;
   job->volume=Sound::volume;
+  job->micSens=ap.micSens;
+  job->memoryOn=ap.memoryOn!=0;
   if(session.count&&!strcmp(ai.url,"gemini")){
     job->history=(char*)ps_malloc(Bin::VoiceSession::historyCap);
     if(!job->history||!session.serialize(job->history,Bin::VoiceSession::historyCap)){
@@ -972,6 +991,11 @@ inline bool start(const Bin::AiSettings &ai,const char *longCustom,const char *c
       state=State::Failed;return false;
     }
     memcpy(job->longPrompt,longCustom,n);job->longPrompt[n]=0;
+  }
+  if(memPrompt&&memPrompt[0]){
+    size_t n=min(strlen(memPrompt),Bin::MemoryStore::maxTotalBytes);
+    job->memories=(char*)ps_malloc(n+1);
+    if(job->memories){memcpy(job->memories,memPrompt,n);job->memories[n]=0;}
   }
   strlcpy(job->context,context?context:"",sizeof job->context);
   stopReq=false;cancelReq=false;forceReq=false;cmdPending=false;

@@ -16,6 +16,10 @@ static const char PORTAL[] PROGMEM=R"HTML(<!doctype html>
 #nets small{font-size:12px;color:#bdc7e8}
 .bars{display:flex;align-items:flex-end;gap:2px;flex:none}
 .bars span{width:3px;background:#8cf2d8;border-radius:2px}
+.mems{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.mem{display:flex;align-items:center;gap:8px;background:#151c35;padding:10px 12px;border-radius:12px}
+.mem span{flex:1;min-width:0;overflow-wrap:anywhere;font-size:14px}
+.mem button{width:auto;margin:0;padding:6px 11px;font-size:14px;background:#3c456b;color:#fff}
 fieldset{border:0;padding:0;margin:0;min-width:0}fieldset:disabled{display:none}
 </style>
 <header><i></i><b>Bin Desk</b><small>v)HTML" BIN_VERSION R"HTML(</small></header>
@@ -84,6 +88,18 @@ fieldset{border:0;padding:0;margin:0;min-width:0}fieldset:disabled{display:none}
 <label for="aiCustom">Mô tả tính cách chi tiết · <small id="aiCount">0 từ · 0 / 16.000 byte</small></label>
 <textarea id="aiCustom" rows="7" placeholder="Thoải mái viết chi tiết nhân vật (tới ~2.500 từ tiếng Việt): cách xưng hô, tính cách lầy lội/ngoan hiền, sở thích, ví dụ cách trả lời..."></textarea>
 <button id="saveAi" class="secondary">Lưu trợ lý AI</button></fieldset></section>
+<section id="memSec"><h2>Ký ức &amp; Riêng tư</h2>
+<fieldset id="memFields" disabled>
+<label class="chk"><input type="checkbox" id="memOn" checked>Cho phép Bin ghi nhớ thông tin về bạn</label>
+<label class="chk"><input type="checkbox" id="greetOn" checked>Chủ động chào hỏi theo khung giờ</label>
+<label for="micSens">Độ nhạy micro</label>
+<select id="micSens"><option value="0">Thấp (phòng nhiều tiếng ồn)</option><option value="1" selected>Vừa (mặc định)</option><option value="2">Cao (nói nhỏ / ngồi xa)</option></select>
+<label class="chk"><input type="checkbox" id="micMute">Tắt micro (chế độ riêng tư)</label>
+<button id="savePrefs" class="secondary">Lưu tùy chọn</button>
+<label for="memInput">Ký ức Bin đang nhớ · <small id="memCount">0 / 32</small></label>
+<div id="memList" class="mems"></div>
+<div class="pair"><input id="memInput" maxlength="118" placeholder="Thêm ký ức (vd: Tên tôi là Bin, thích in 3D)"><button id="memAdd" style="flex:0 0 auto;width:auto;margin:0">Thêm</button></div>
+<button id="memClear" class="secondary">Xóa tất cả ký ức</button></fieldset></section>
 <section><h2>Cập nhật qua Wi-Fi</h2>
 <p>Dùng tệp có đuôi <b>_OTA.bin</b>. Giữ nguồn điện ổn định và xác nhận trên màn hình Bin.</p>
 <input id="file" aria-label="Tệp cập nhật" type="file" accept=".bin"><button id="upload">Gửi bản cập nhật</button>
@@ -170,7 +186,7 @@ function permitScan(){
  if(!el('wifi').hidden)scan()
 }
 function lockSettings(){
- baseline=null;el('deskFields').disabled=el('displayFields').disabled=el('aiFields').disabled=true;
+ baseline=null;el('deskFields').disabled=el('displayFields').disabled=el('aiFields').disabled=el('memFields').disabled=true;
  el('foot').textContent='Bin Desk · ES3C40P';
 }
 el('code').oninput=()=>{
@@ -283,6 +299,32 @@ el('saveAi').onclick=()=>{
   }else sendPrompt();
  }catch(e){message(e.message)}
 };
+const prefValues=()=>[+el('memOn').checked,el('micSens').value,+el('micMute').checked,+el('greetOn').checked].map(String);
+el('savePrefs').onclick=()=>savePatch('aiprefs',prefValues());
+let memItems=[];
+function renderMemories(){
+ const box=el('memList');box.replaceChildren();
+ el('memCount').textContent=memItems.length+' / 32';
+ if(!memItems.length){const p=document.createElement('small');p.textContent='Chưa có ký ức nào. Bạn có thể nói "Nhớ giúp mình..." hoặc thêm bên dưới.';box.append(p);return}
+ memItems.forEach((item,idx)=>{
+  const row=document.createElement('div');row.className='mem';
+  const sp=document.createElement('span');sp.textContent=item;
+  const del=document.createElement('button');del.type='button';del.textContent='Xóa';
+  del.onclick=()=>{const next=memItems.filter((_,i)=>i!==idx);send('memory',next.join('\n'),()=>{memItems=next;renderMemories()})};
+  row.append(sp,del);box.append(row);
+ });
+}
+el('memAdd').onclick=()=>{
+ const v=el('memInput').value.trim().replace(/[\r\n\t]+/g,' ');
+ if(!v)return;
+ if(memItems.length>=32)return message('Đã đủ tối đa 32 ký ức. Hãy xóa bớt trước khi thêm.');
+ const next=[...memItems,v];
+ send('memory',next.join('\n'),()=>{memItems=next;el('memInput').value='';renderMemories()});
+};
+el('memClear').onclick=()=>{
+ if(!memItems.length)return message('Chưa có ký ức nào để xóa.');
+ send('memory','',()=>{memItems=[];renderMemories()});
+};
 function fillSettings(text){
  const lines=text.split('\n');
  const pick=p=>lines.find(l=>l.startsWith(p+'\t'))||'';
@@ -322,11 +364,17 @@ function fillSettings(text){
  }
  el('nightOn').checked=f[9]==='1';el('nStart').value=f[10];el('nEnd').value=f[11];el('nLight').value=f[12];
  el('bright').value=d[1];el('vol').value=d[2];el('themeSel').value=d[3];el('styleSel').value=d[4];
+ const pr=pick('PREF').split('\t');
+ if(pr.length>=5&&/^[01]$/.test(pr[1])&&/^[0-2]$/.test(pr[2])&&/^[01]$/.test(pr[3])&&/^[01]$/.test(pr[4])){
+  el('memOn').checked=pr[1]==='1';el('micSens').value=pr[2];el('micMute').checked=pr[3]==='1';el('greetOn').checked=pr[4]==='1';
+ }else{
+  el('memOn').checked=true;el('micSens').value='1';el('micMute').checked=false;el('greetOn').checked=true;
+ }
  syncDispLabels();
- baseline={desk:deskValues(),display:displayValues(),ai:aiBase,aiHasTok,prompt:el('aiCustom').value};
+ baseline={desk:deskValues(),display:displayValues(),ai:aiBase,aiHasTok,prompt:el('aiCustom').value,aiprefs:prefValues()};
  el('foot').textContent='Bin Desk · '+d[5];
  el('deskFields').disabled=el('displayFields').disabled=false;
- el('aiFields').disabled=false
+ el('aiFields').disabled=el('memFields').disabled=false
 }
 async function loadSettings(){
  const pin=el('code').value,req=loading=new AbortController(),status=el('settingsNote');
@@ -352,6 +400,11 @@ async function loadSettings(){
     if(pr.ok&&req===loading&&pin===el('code').value){
      const pt=(await pr.text()).replace(/\r/g,'');
      el('aiCustom').value=pt;baseline.prompt=pt;syncAiCount();
+    }
+    const mr=await fetch('/memory',{cache:'no-store',headers:{'X-Bin-Pin':pin},signal:req.signal});
+    if(mr.ok&&req===loading&&pin===el('code').value){
+     const mt=(await mr.text()).replace(/\r/g,'').trim();
+     memItems=mt?mt.split('\n').filter(Boolean):[];renderMemories();
     }
    }catch(_){}
   }

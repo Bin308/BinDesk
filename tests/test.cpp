@@ -1,5 +1,6 @@
 #include "../firmware/BinDesk/Conversation.h"
 #include "../firmware/BinDesk/GeminiLive.h"
+#include "../firmware/BinDesk/Memory.h"
 #include "../firmware/BinDesk/Screen.h"
 #include "../firmware/BinDesk/Package.h"
 #include "../firmware/BinDesk/Settings.h"
@@ -208,7 +209,72 @@ static void testGeminiLive(){
   assert(strstr(sub,"Xin chào")&&strlen(sub)<sizeof sub);
   puts("Gemini Live: RFC 6455 framing, fragments, ping/close, setup, PCM chunks, transcripts and toolCall passed.");
 }
+static void testMemoryAndPrefs(){
+  AiPrefs ap;
+  char p1[]="0\t2\t1\t0";
+  assert(patchAiPrefs(p1,ap)&&ap.memoryOn==0&&ap.micSens==2&&ap.micMute==1&&ap.greetOn==0);
+  char pBad[]="1\t5\t0\t1";
+  assert(!patchAiPrefs(pBad,ap)&&ap.micSens==2);
+  ap.micSens=9;clampAiPrefs(ap);assert(ap.micSens==1);
+
+  MemoryStore ms;
+  assert(ms.add("Tên chủ nhân là Bin")&&!ms.add("Tên chủ nhân là Bin")); // dedup
+  assert(ms.add("- Thích in 3D Bambu Lab  \n")&&ms.count==2);
+  char buf[512]{}, pr[512]{};
+  assert(ms.serialize(buf,sizeof buf)>0&&strstr(buf,"Thích in 3D Bambu Lab")!=nullptr);
+  assert(ms.formatPrompt(pr,sizeof pr)>0&&strstr(pr,"- Tên chủ nhân là Bin\n")!=nullptr);
+  MemoryStore ms2;ms2.load(buf);
+  assert(ms2.count==2&&!strcmp(ms2.items[1],"Thích in 3D Bambu Lab"));
+  assert(ms2.removeMatching("bambu")==1&&ms2.count==1);
+  for(int i=0;i<40;i++){char line[32];snprintf(line,sizeof line,"Mục %d",i);ms2.add(line);}
+  assert(ms2.count==MemoryStore::maxItems&&!strcmp(ms2.items[MemoryStore::maxItems-1],"Mục 39"));
+  ms2.clear();assert(ms2.count==0);
+
+  VoiceAction va;
+  assert(parseVoiceCommand("mem:add:Thích uống cà phê sữa",va)&&va.kind==VoiceAction::Kind::MemAdd
+         &&!strcmp(va.text,"Thích uống cà phê sữa"));
+  assert(parseVoiceCommand("mem:del:cà phê",va)&&va.kind==VoiceAction::Kind::MemDel);
+  assert(parseVoiceCommand("mem:clear",va)&&va.kind==VoiceAction::Kind::MemClear);
+  assert(parseVoiceCommand("expr:love",va)&&va.kind==VoiceAction::Kind::ExprSet&&!strcmp(va.text,"love"));
+  assert(!parseVoiceCommand("expr:invalid",va)&&!parseVoiceCommand("mem:add:   ",va));
+
+  char gr[96]{};
+  assert(greetingSlot(7)==0&&greetingSlot(12)==1&&greetingSlot(15)==2&&greetingSlot(20)==3&&greetingSlot(23)==4&&greetingSlot(2)==4);
+  assert(greetingFor(8,1,gr,sizeof gr)==Expr::Happy&&strstr(gr,"sếp")!=nullptr);
+  assert(greetingFor(23,0,gr,sizeof gr)==Expr::Sleepy&&gr[0]!=0);
+  assert(inferExpr("Xin lỗi bạn nhé!")==Expr::Sad);
+  assert(inferExpr("Cảm ơn sếp nhiều, thương quá!")==Expr::Love);
+  assert(inferExpr("Trời ơi thật luôn hả?")==Expr::Surprised);
+  assert(inferExpr("Chúc ngủ ngon nhé!")==Expr::Sleepy);
+
+  // Verify memories inject cleanly into both Live setup and REST system prompt
+  AiSettings ai;strcpy(ai.url,"gemini-live");strcpy(ai.token,"AIzaTest");
+  std::vector<char> setup(8192),sys(2048),esc(4096);
+  size_t slen=Bin::Live::buildLiveSetup("gemini-live-1",ai,"","Gio 09:00",
+    setup.data(),setup.size(),sys.data(),sys.size(),esc.data(),esc.size(),pr,true);
+  assert(slen>200&&strstr(setup.data(),"mem:add:")&&strstr(setup.data(),"Bambu Lab"));
+  buildPersonaPrompt(ai,"","Gio 09:00",sys.data(),sys.size(),pr,true);
+  assert(strstr(sys.data(),"Bambu Lab")&&strstr(sys.data(),"mem:add:"));
+
+  // Verify mic sensitivity (high sens=2 picks up quieter voice; low sens=0 rejects moderate noise)
+  std::vector<int16_t> pcm(VoiceGate::maxSamples);
+  int16_t blk[VoiceGate::frame*2]{};
+  auto runFeed=[&](VoiceGate &g,int amp){
+    for(unsigned i=0;i<VoiceGate::frame;i++)blk[2*i]=int16_t(i%2?amp:-amp);
+    return g.push(blk,pcm.data());
+  };
+  VoiceGate gHigh;gHigh.sens=2;
+  for(int i=0;i<25;i++)runFeed(gHigh,4);
+  for(int i=0;i<4;i++)runFeed(gHigh,i%2?55:48);
+  assert(gHigh.heard);
+  VoiceGate gLow;gLow.sens=0;
+  for(int i=0;i<25;i++)runFeed(gLow,15);
+  for(int i=0;i<6;i++)runFeed(gLow,i%2?85:70);
+  assert(!gLow.heard);
+  puts("Memory, AiPrefs, greetings, contextual expressions and mic sensitivity passed.");
+}
 int main(){
+  testMemoryAndPrefs();
   testGeminiLive();
   testConversation();
   testPicker();

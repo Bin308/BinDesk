@@ -12,6 +12,7 @@ bool setupWasReady=false,resumeConfirm=false;
 uint32_t placeRevision=0,fetchRevision=0;
 Bin::Ui ui;
 Bin::VoiceSession conversation;
+Bin::MemoryStore memory;
 Bin::Engine mind;
 Bin::ReminderState remind;
 Preferences prefs;
@@ -23,8 +24,8 @@ uint64_t ms(){return esp_timer_get_time()/1000ULL;}
 bool paint=true,facePaint=false,dimmed=false,screenOff=false,isTestBoot=false,changing=false,mdns=false,bootHeld=false,fsOk=false;
 char *customPrompt=nullptr; // 16 KB PSRAM buffer persisted in SPIFFS /persona.txt
 uint64_t started=0,webEnd=0,autoClose=0,checkAt=0,bootAt=0,clockAt=0,retryAt=0,nextTap=0,nextMic=0,nextTry=0,
-         lastFrame=0,nextGhCheck=0,washEnd=0,nextWash=0,nextWeather=0,nextChime=0,alertEnd=0,nextVoiceAnim=0;
-int mask=0,hour=-1,minute=-1,yday=-1,washStep=0,alertChimeKind=0;
+         lastFrame=0,nextGhCheck=0,washEnd=0,nextWash=0,nextWeather=0,nextChime=0,alertEnd=0,nextVoiceAnim=0,greetUntil=0;
+int mask=0,hour=-1,minute=-1,yday=-1,washStep=0,alertChimeKind=0,lastGreetSlot=-1;
 int activeBrightness(){
   int base=ui.nightActive?min(ui.brightness,int(ui.desk.nightLight)):ui.brightness;
   return dimmed?max(4,base/(ui.nightActive?2:5)):base;
@@ -63,6 +64,15 @@ bool saveAi(){
   }
   Portal::ai=ui.ai;return true;
 }
+bool saveAiPrefs(){
+  Bin::clampAiPrefs(ui.aiPrefs);
+  if(!ui.nvs||prefs.putBytes("ai23",&ui.aiPrefs,sizeof ui.aiPrefs)!=sizeof ui.aiPrefs){
+    ui.aiPrefs=Portal::aiPrefs;return false;
+  }
+  Portal::aiPrefs=ui.aiPrefs;
+  if(!ui.aiPrefs.greetOn){ui.greeting[0]=0;greetUntil=0;}
+  return true;
+}
 bool mountPrompt(){
   if(fsOk)return true;
   fsOk=SPIFFS.begin(true);
@@ -77,7 +87,34 @@ bool mountPrompt(){
   }else if(customPrompt&&!customPrompt[0]&&ui.ai.custom[0]){
     strlcpy(customPrompt,ui.ai.custom,Bin::maxPersonaBytes+1);
   }
+  if(fsOk&&SPIFFS.exists("/memory.txt")){
+    char *tmp=(char*)ps_malloc(Bin::MemoryStore::maxTotalBytes+1);
+    if(tmp){
+      File f=SPIFFS.open("/memory.txt",FILE_READ);
+      if(f){
+        size_t n=f.readBytes(tmp,Bin::MemoryStore::maxTotalBytes);
+        tmp[n]=0;f.close();
+        memory.load(tmp);
+      }
+      free(tmp);
+    }
+  }
   return fsOk;
+}
+bool saveMemory(){
+  if(!mountPrompt())return false;
+  char *tmp=(char*)ps_malloc(Bin::MemoryStore::maxTotalBytes+1);
+  if(!tmp)return false;
+  size_t len=memory.serialize(tmp,Bin::MemoryStore::maxTotalBytes+1);
+  File f=SPIFFS.open("/memory.txt",FILE_WRITE);
+  bool ok=false;
+  if(f){
+    size_t w=len?f.write(reinterpret_cast<const uint8_t*>(tmp),len):0;
+    f.close();
+    ok=(w==len);
+  }
+  free(tmp);
+  return ok;
 }
 bool savePrompt(const char *src){
   if(!customPrompt||!mountPrompt())return false;
@@ -146,6 +183,21 @@ void executeVoiceCommands(const char *cmds){
           ui.desk.restMins=uint8_t(act.a);saveDesk();break;
         case K::WeatherRefresh:
           requestWeather(now);break;
+        case K::MemAdd:
+          if(ui.aiPrefs.memoryOn&&memory.add(act.text))saveMemory();
+          break;
+        case K::MemDel:
+          if(memory.removeMatching(act.text)>0)saveMemory();
+          break;
+        case K::MemClear:
+          if(memory.count>0){memory.clear();saveMemory();}
+          break;
+        case K::ExprSet: {
+          Expr ex=Bin::mapExprName(act.text);
+          Voice::replyExpr=uint8_t(ex);
+          ui.pose.expr=ex;
+          break;
+        }
         default: break;
       }
     }
@@ -261,6 +313,7 @@ void portal(bool setup){
   Portal::desk=ui.desk;
   Portal::dev=ui.dev;
   Portal::ai=ui.ai;
+  Portal::aiPrefs=ui.aiPrefs;
   Portal::brightness=ui.brightness;
   const esp_partition_t *runPart=esp_ota_get_running_partition();
   snprintf(Portal::info,sizeof Portal::info,"v" BIN_VERSION " · %s · PSRAM %dMB%s",
@@ -325,10 +378,19 @@ void swipe(int dir){
 void listenTurn(){
   if(!conversation.running||ui.page!=Page::Voice||Voice::active())return;
   char ctx[192];buildAiContext(ctx,sizeof ctx);
+  char *memPrompt=nullptr;
+  if(memory.count>0){
+    memPrompt=(char*)ps_malloc(Bin::MemoryStore::maxTotalBytes+128);
+    if(memPrompt)memory.formatPrompt(memPrompt,Bin::MemoryStore::maxTotalBytes+128);
+  }
   ui.voiceLevel=0;ui.voiceEnergy=0;ui.voiceFloor=0;ui.voiceSec=30;ui.voiceTick=0;ui.voiceDetected=false;
   ui.pose=Bin::Pose();paint=true;
-  if(!ui.online||!Sound::begin()||!Voice::start(ui.ai,customPrompt,ctx,conversation)){
+  bool startedOk=ui.online&&!ui.aiPrefs.micMute&&Sound::begin()&&
+    Voice::start(ui.ai,ui.aiPrefs,customPrompt,memPrompt,ctx,conversation);
+  free(memPrompt);
+  if(!startedOk){
     const char *why=!ui.online?"Cần kết nối Wi-Fi":
+                    ui.aiPrefs.micMute?"Micro đang tắt riêng tư":
                     !Sound::active?"Micro ES8311 chưa sẵn sàng":Voice::error;
     strlcpy(ui.voiceReply,why,sizeof ui.voiceReply);
     conversation.close();Sound::stop();
@@ -340,6 +402,7 @@ void listenTurn(){
 }
 void openVoice(){
   if(!ui.online){notify("Cần kết nối Wi-Fi","Mở Cài đặt > Wi-Fi để nối mạng",4);return;}
+  if(ui.aiPrefs.micMute){notify("Micro đang tắt riêng tư","Bật lại ở trang quản lý điện thoại",4);return;}
   if(Voice::active()){notify("Đang đóng phiên trước","Thử lại sau vài giây",2);return;}
   if(ui.web)closeWeb();
   to(Page::Voice);
@@ -609,6 +672,28 @@ void networkEvent(){
     Portal::complete((Portal::promptBuf&&savePrompt(Portal::promptBuf))?Result::Saved:Result::Failed);
     return;
   }
+  if(ev==Event::MemGet){
+    if(Portal::memBuf){
+      mountPrompt();
+      memory.serialize(Portal::memBuf,Bin::MemoryStore::maxTotalBytes+1);
+      Portal::complete(Result::Saved);
+    }else Portal::complete(Result::Failed);
+    return;
+  }
+  if(ev==Event::MemSet){
+    if(Portal::memBuf){
+      memory.load(Portal::memBuf);
+      Portal::complete(saveMemory()?Result::Saved:Result::Failed);
+    }else Portal::complete(Result::Failed);
+    return;
+  }
+  if(ev==Event::AiPrefs){
+    auto next=ui.aiPrefs;
+    if(!Bin::patchAiPrefs(Portal::patch,next)){Portal::complete(Result::Invalid);return;}
+    ui.aiPrefs=next;
+    if(!saveAiPrefs()){Portal::complete(Result::Failed);return;}
+    Portal::complete(Result::Saved);paint=true;return;
+  }
   if(ev==Event::Beep){
     Portal::complete(Sound::preview(Portal::previewVolume)?Result::Saved:Result::Failed);return;
   }
@@ -713,6 +798,17 @@ void clockTick(uint64_t now){
       else if(now>=nextGhCheck){nextGhCheck=now+6ULL*3600*1000;Github::startCheck();}
     }
   }
+  if(greetUntil&&now>=greetUntil){ui.greeting[0]=0;greetUntil=0;if(ui.page==Page::Home)paint=true;}
+  if(ui.aiPrefs.greetOn&&valid&&!ui.nightActive){
+    int slot=Bin::greetingSlot(hour);
+    if(slot>=0&&slot!=lastGreetSlot){
+      lastGreetSlot=slot;
+      Bin::greetingFor(hour,ui.ai.persona,ui.greeting,sizeof ui.greeting);
+      greetUntil=now+90000;
+      if(lively(ui.page)&&!mind.asleep)mind.tap(now);
+      if(ui.page==Page::Home)paint=true;
+    }
+  }
   if((ui.timer.running||ui.pomo.running)&&(ui.page==Page::Home||ui.page==Page::Tools))paint=true;
   ui.pomo.tick(now);ui.timer.tick(now);
   ui.alarm.check(valid?local.tm_year*400+yday:-1,hour,minute,ui.desk,now);
@@ -758,8 +854,10 @@ void begin(){
   ui.cache=(uint16_t*)ps_malloc(480*320*2);  // optional, speeds up animation frames
   customPrompt=(char*)ps_malloc(Bin::maxPersonaBytes+1);
   Portal::promptBuf=(char*)ps_malloc(Bin::maxPersonaBytes+1);
+  Portal::memBuf=(char*)ps_malloc(Bin::MemoryStore::maxTotalBytes+1);
   if(customPrompt)customPrompt[0]=0;
   if(Portal::promptBuf)Portal::promptBuf[0]=0;
+  if(Portal::memBuf)Portal::memBuf[0]=0;
   if(!ui.g.buf){
     Serial.println("Bin Desk: no PSRAM");
     if(isTestBoot)esp_ota_mark_app_invalid_rollback_and_reboot();
@@ -787,6 +885,9 @@ void begin(){
     if(prefs.getBytesLength("ai20")==sizeof ui.ai)prefs.getBytes("ai20",&ui.ai,sizeof ui.ai);
     Bin::clampAi(ui.ai);
     Portal::ai=ui.ai;
+    if(prefs.getBytesLength("ai23")==sizeof ui.aiPrefs)prefs.getBytes("ai23",&ui.aiPrefs,sizeof ui.aiPrefs);
+    Bin::clampAiPrefs(ui.aiPrefs);
+    Portal::aiPrefs=ui.aiPrefs;
   }
   ui.pose.open=0;draw();Panel::brightness(ui.brightness);
   ui.touchOk=Panel::initTouch();WiFi.persistent(false);WiFi.setHostname("bin");
@@ -889,6 +990,8 @@ void tick(){
     }else if(mode==3&&now>=nextVoiceAnim){
       nextVoiceAnim=now+65;ui.voiceTick++;
       ui.pose.talk=Voice::speakLevel.load();
+      uint8_t re=Voice::replyExpr.load();
+      if(re<=uint8_t(Expr::Sleep))ui.pose.expr=Expr(re);
       if(strcmp(ui.voiceReply,Voice::replyText))strlcpy(ui.voiceReply,Voice::replyText,sizeof ui.voiceReply);
       paint=true;
     }else if(mode==4&&conversation.takeNext(now)){

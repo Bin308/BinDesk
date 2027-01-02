@@ -9,8 +9,9 @@
 #include "Settings.h"
 #include "WifiPicker.h"
 #include "VoiceProto.h"
+#include "Memory.h"
 namespace Portal {
-enum class Event { Idle, Busy, UpToDate, Settings, PromptGet, PromptSet, Wifi, Rotate, Desk, Display, Ai, Beep, Staged, Failed, Close };
+enum class Event { Idle, Busy, UpToDate, Settings, PromptGet, PromptSet, MemGet, MemSet, Wifi, Rotate, Desk, Display, Ai, AiPrefs, Beep, Staged, Failed, Close };
 std::atomic<Event> action{Event::Idle};
 std::atomic<bool> accepting{false};
 httpd_handle_t server=nullptr;
@@ -19,12 +20,14 @@ char pin[12]{},ssid[33]{},password[64]{},error[96]{},info[96]{};
 Bin::DeskSettings desk{};
 Bin::DevicePrefs dev{};
 Bin::AiSettings ai{};
+Bin::AiPrefs aiPrefs{};
 char *promptBuf=nullptr; // 16 KB PSRAM buffer owned by UI task during apply()
+char *memBuf=nullptr;    // 4 KB PSRAM buffer for long-term user memories
 int brightness=65;
 int failures=0;
 // The HTTP task exchanges requests with the UI task through action. Only
 // the UI task reads or changes device settings, including on-screen edits.
-char settings[640]{},patch[360]{};
+char settings[720]{},patch[360]{};
 int previewVolume=0;
 enum class Result { Saved, Invalid, Failed };
 Result result=Result::Failed;
@@ -36,12 +39,14 @@ void readSettings(){
   snprintf(settings,sizeof settings,
     "DESK\t%s\t%.6f\t%.6f\t%d\t%u\t%u\t%u\t%u\t%d\t%u\t%u\t%u\n"
     "DISP\t%d\t%u\t%u\t%u\t%s\n"
-    "AI\t%s\t%d\t%u\t%u\t%s",
+    "AI\t%s\t%d\t%u\t%u\t%s\n"
+    "PREF\t%u\t%u\t%u\t%u",
     desk.city,double(desk.lat),double(desk.lon),int(desk.alarmOn),unsigned(desk.alarmHour),
     unsigned(desk.alarmMin),unsigned(desk.waterMins),unsigned(desk.restMins),int(desk.nightOn),
     unsigned(desk.nightStart),unsigned(desk.nightEnd),unsigned(desk.nightLight),brightness,
     unsigned(dev.volume),unsigned(dev.theme),unsigned(dev.homeStyle),info,
-    ai.url,ai.token[0]?1:0,unsigned(ai.persona),unsigned(ai.voice),"");
+    ai.url,ai.token[0]?1:0,unsigned(ai.persona),unsigned(ai.voice),"",
+    unsigned(aiPrefs.memoryOn),unsigned(aiPrefs.micSens),unsigned(aiPrefs.micMute),unsigned(aiPrefs.greetOn));
   complete(Result::Saved);
 }
 esp_err_t reply(httpd_req_t* r,const char *msg,const char *status="200 OK",bool html=false){
@@ -64,6 +69,8 @@ esp_err_t apply(httpd_req_t *r,Event event,const char *success){
     if(event==Event::Beep)return reply(r,"Không phát được âm thử.","500 Internal Server Error");
     if(event==Event::PromptSet||event==Event::PromptGet)
       return reply(r,"Không ghi được mô tả dài vào bộ nhớ Bin. Hãy khởi động lại Bin rồi thử lại.","500 Internal Server Error");
+    if(event==Event::MemSet||event==Event::MemGet)
+      return reply(r,"Không truy cập được ký ức trên bộ nhớ Bin.","500 Internal Server Error");
     return reply(r,"Không lưu được cài đặt.","500 Internal Server Error");
   }
   return reply(r,success);
@@ -130,7 +137,7 @@ esp_err_t handle(httpd_req_t *r){
     if(!strcmp(r->uri,"/mode"))return reply(r,direct?"ap":"lan");
     if(!strcmp(r->uri,"/desk")||!strcmp(r->uri,"/display"))
       return reply(r,"Hãy tải lại trang quản lý.","404 Not Found");
-    if(strcmp(r->uri,"/settings")&&strcmp(r->uri,"/prompt"))return reply(r,PORTAL,"200 OK",true);
+    if(strcmp(r->uri,"/settings")&&strcmp(r->uri,"/prompt")&&strcmp(r->uri,"/memory"))return reply(r,PORTAL,"200 OK",true);
   }
   char code[10]{};
   if(httpd_req_get_hdr_value_str(r,"X-Bin-Pin",code,sizeof code)!=ESP_OK||!pin[0]||strcmp(code,pin)){
@@ -143,6 +150,10 @@ esp_err_t handle(httpd_req_t *r){
       if(!promptBuf)return reply(r,"Thiếu bộ nhớ.","500 Internal Server Error");
       return apply(r,Event::PromptGet,promptBuf);
     }
+    if(!strcmp(r->uri,"/memory")){
+      if(!memBuf)return reply(r,"Thiếu bộ nhớ.","500 Internal Server Error");
+      return apply(r,Event::MemGet,memBuf);
+    }
     return apply(r,Event::Settings,settings);
   }
   size_t n=r->content_len;
@@ -152,6 +163,13 @@ esp_err_t handle(httpd_req_t *r){
     if(n&&!receive(r,(uint8_t*)promptBuf,n))return reply(r,"Gián đoạn khi gửi mô tả.","400 Bad Request");
     promptBuf[n]=0;
     return apply(r,Event::PromptSet,"Đã lưu mô tả tính cách.");
+  }
+  if(!strcmp(r->uri,"/memory")){
+    if(!memBuf)return reply(r,"Thiếu bộ nhớ.","500 Internal Server Error");
+    if(n>Bin::MemoryStore::maxTotalBytes)return reply(r,"Ký ức vượt quá giới hạn.","400 Bad Request");
+    if(n&&!receive(r,(uint8_t*)memBuf,n))return reply(r,"Gián đoạn khi cập nhật ký ức.","400 Bad Request");
+    memBuf[n]=0;
+    return apply(r,Event::MemSet,"Đã cập nhật ký ức của Bin.");
   }
   bool upload=!strcmp(r->uri,"/ota");
   char data[360]{};
@@ -178,10 +196,11 @@ esp_err_t handle(httpd_req_t *r){
     if(!previewVolume)return reply(r,"Âm lượng 0% – đang tắt tiếng.");
     return apply(r,Event::Beep,"Đã phát âm thử trên Bin.");
   }
-  if(!strcmp(r->uri,"/display")||!strcmp(r->uri,"/desk")||!strcmp(r->uri,"/ai")){
+  if(!strcmp(r->uri,"/display")||!strcmp(r->uri,"/desk")||!strcmp(r->uri,"/ai")||!strcmp(r->uri,"/aiprefs")){
     strlcpy(patch,data,sizeof patch);
     if(!strcmp(r->uri,"/display"))return apply(r,Event::Display,"Đã lưu cài đặt hiển thị và âm lượng.");
     if(!strcmp(r->uri,"/ai"))return apply(r,Event::Ai,"Đã lưu cài đặt trợ lý AI.");
+    if(!strcmp(r->uri,"/aiprefs"))return apply(r,Event::AiPrefs,"Đã lưu tùy chọn trí nhớ và micro.");
     return apply(r,Event::Desk,"Đã lưu cài đặt tiện ích.");
   }
   if(upload||(!direct&&!strcmp(r->uri,"/check"))){

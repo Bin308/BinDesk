@@ -7,6 +7,7 @@
 #include "DeskTools.h"
 #include "Theme.h"
 #include "VoiceProto.h"
+#include "Memory.h"
 #include <stdio.h>
 #include <string.h>
 namespace Bin {
@@ -38,7 +39,8 @@ struct Ui {
   Page page=Page::Boot;
   char ip[24]="", ap[22]="",password[18]="",pin[12]="",clock[8]="--:--",date[40]="Chưa đặt giờ",
        lunar[48]="",status[72]="Chưa kết nối",notice[112]="",details[100]="",digest[24]="",version[24]="",
-       latest[20]="",alertTitle[64]="",alertSub[72]="",voiceReply[513]="",voiceUser[257]="",voiceNote[72]="";
+       latest[20]="",alertTitle[64]="",alertSub[72]="",voiceReply[513]="",voiceUser[257]="",voiceNote[72]="",
+       greeting[96]="";
   bool online=false,apOpen=false,web=false,touchOk=false,nvs=false,codec=false,flipped=false,paired=false,
        voiceDetected=false,nightActive=false,alertIsAlarm=false,weatherBusy=false,weatherFailed=false;
   int wifiCount=0,brightness=65,step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0,shift=0,toolTab=0,
@@ -48,6 +50,7 @@ struct Ui {
   DeskSettings desk{};
   DevicePrefs dev{};
   AiSettings ai{};
+  AiPrefs aiPrefs{};
   WeatherData weather{};
   TimerState timer{};
   PomoState pomo{};
@@ -260,8 +263,9 @@ struct Ui {
     g.dot(23+ox,28+oy,5,nightActive?lavender:ice);txt(36+ox,28+oy,"Bin",font22,softWhite,-1);g.rect(79+ox,19+oy,1,18,lightPanel);
     const char *st=nightActive?"Chế độ đêm":online?"Đã kết nối":"Ngoại tuyến";
     txt(94+ox,29+oy,st,font15,nightActive?lavender:online?ice:muted,-1);
-    bool aiReady=online&&aiConfigured(ai);
-    g.box(274+ox,9+oy,71,39,15,aiReady?ice:panel);txt(309+ox,29+oy,"Nói",font15,aiReady?deep:softWhite);
+    bool aiReady=online&&aiConfigured(ai)&&!aiPrefs.micMute;
+    g.box(274+ox,9+oy,71,39,15,aiReady?ice:panel);
+    txt(309+ox,29+oy,aiPrefs.micMute?"Mic tắt":"Nói",font15,aiReady?deep:aiPrefs.micMute?muted:softWhite);
     char b[32];snprintf(b,sizeof b,"Sáng %d%%",brightness);
     g.box(353+ox,9+oy,111,39,15,panel);txt(408+ox,29+oy,b,font15,softWhite);
   }
@@ -310,6 +314,8 @@ struct Ui {
           char mm[10];formatMmSs(timer.remainSec,mm,sizeof mm);
           snprintf(b,sizeof b,"Hẹn giờ · %s",mm);
           txt(240+off.x,272+off.y,b,font15,ice);
+        }else if(greeting[0]){
+          txt(240+off.x,272+off.y,greeting,font15,ice);
         }else if(desk.alarmOn){
           snprintf(b,sizeof b,"Báo thức %02d:%02d  ·  Vuốt ngang để mở tiện ích",desk.alarmHour,desk.alarmMin);
           txt(240+off.x,272+off.y,b,font15,muted);

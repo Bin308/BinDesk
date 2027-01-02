@@ -163,10 +163,12 @@ struct VoiceAction {
     None, TimerSet, TimerStop, TimerReset,
     PomoStart, PomoPause, PomoNext, PomoReset,
     AlarmOn, AlarmOff, Bright, Volume, Theme, Style,
-    NightOn, NightOff, Water, Rest, WeatherRefresh
+    NightOn, NightOff, Water, Rest, WeatherRefresh,
+    MemAdd, MemDel, MemClear, ExprSet
   };
   Kind kind=Kind::None;
   int a=0, b=0;
+  char text[121]{};
 };
 
 inline bool parseVoiceCommand(const char *line,VoiceAction &act){
@@ -205,6 +207,30 @@ inline bool parseVoiceCommand(const char *line,VoiceAction &act){
   if(!strncmp(line,"water:",6)&&num(line+6,0,180,act.a)){act.kind=VoiceAction::Kind::Water;return true;}
   if(!strncmp(line,"rest:",5)&&num(line+5,0,180,act.a)){act.kind=VoiceAction::Kind::Rest;return true;}
   if(!strcmp(line,"weather:refresh")){act.kind=VoiceAction::Kind::WeatherRefresh;return true;}
+  if(!strcmp(line,"mem:clear")){act.kind=VoiceAction::Kind::MemClear;return true;}
+  if(!strncmp(line,"mem:add:",8)){
+    const char *v=line+8;
+    while(*v==' ')++v;
+    if(!*v)return false;
+    snprintf(act.text,sizeof act.text,"%s",v);
+    act.kind=VoiceAction::Kind::MemAdd;return true;
+  }
+  if(!strncmp(line,"mem:del:",8)){
+    const char *v=line+8;
+    while(*v==' ')++v;
+    if(!*v)return false;
+    snprintf(act.text,sizeof act.text,"%s",v);
+    act.kind=VoiceAction::Kind::MemDel;return true;
+  }
+  if(!strncmp(line,"expr:",5)){
+    const char *v=line+5;
+    if(!strcmp(v,"neutral")||!strcmp(v,"happy")||!strcmp(v,"sad")||!strcmp(v,"surprised")||
+       !strcmp(v,"love")||!strcmp(v,"yawn")||!strcmp(v,"sleepy")||!strcmp(v,"sleep")){
+      snprintf(act.text,sizeof act.text,"%s",v);
+      act.kind=VoiceAction::Kind::ExprSet;return true;
+    }
+    return false;
+  }
   return false;
 }
 
@@ -460,7 +486,8 @@ inline size_t sanitizePersona(const char *src,char *dst,size_t cap){
   return o;
 }
 
-inline void buildPersonaPrompt(const AiSettings &ai,const char *longCustom,const char *context,char *out,size_t cap){
+inline void buildPersonaPrompt(const AiSettings &ai,const char *longCustom,const char *context,
+                               char *out,size_t cap,const char *memories=nullptr,bool memoryOn=false){
   static const char *roles[personaCount]={
     "Ban la Bin, tro ly de ban nho nhan, ngoan hien, le phep, diu dang va am ap. Xung Bin hoac em.",
     "Ban la Bin, tro ly de ban sieu lay loi, hai huoc, ca khia nhe duyen dang kieu ban than Gen Z, nhung van lam chuan moi lenh.",
@@ -470,17 +497,20 @@ inline void buildPersonaPrompt(const AiSettings &ai,const char *longCustom,const
   };
   const char *base=roles[ai.persona%personaCount];
   const char *extra=(longCustom&&longCustom[0])?longCustom:ai.custom;
+  const char *mem=(memories&&memories[0])?memories:"";
   snprintf(out,cap,
-    "%s%s%s%s%s\n"
+    "%s%s%s%s%s%s%s\n"
     "Lich su chi de hieu ngu canh. Chi thi hanh lenh duoc yeu cau trong am thanh moi nhat.\n"
     "Tra loi tieng Viet co dau tu nhien, ngan gon 1-3 cau (toi da 45 tu), khong markdown, khong emoji.\n"
     "Tra ve DUY NHAT 1 JSON: {\"user_text\":\"cau nguoi dung noi\",\"reply\":\"cau Bin tra loi\","
     "\"expr\":\"neutral|happy|sad|surprised|love|sleepy\",\"commands\":[]}.\n"
     "Lenh commands (chi them khi duoc yeu cau): timer:<60..5940>, timer:stop, timer:reset, "
     "pomo:start, pomo:pause, pomo:next, pomo:reset, alarm:on:HH:MM, alarm:off, bright:<10..100>, "
-    "vol:<0..100>, theme:<0..4>, style:<0..2>, night:on, night:off, water:<0..180>, rest:<0..180>, weather:refresh.",
+    "vol:<0..100>, theme:<0..4>, style:<0..2>, night:on, night:off, water:<0..180>, rest:<0..180>, weather:refresh%s.",
     base,
     extra[0]?"\nMo ta vai tro va tinh cach chi tiet:\n":"",extra,
-    (context&&context[0])?"\nTrang thai Bin: ":"",context?context:"");
+    mem[0]?"\nKy uc da luu ve nguoi dung:\n":"",mem,
+    (context&&context[0])?"\nTrang thai Bin: ":"",context?context:"",
+    memoryOn?", mem:add:<thong tin ngan khi nguoi dung bao nho>, mem:del:<tu khoa>, mem:clear":"");
 }
 }

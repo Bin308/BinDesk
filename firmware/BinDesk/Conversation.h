@@ -9,6 +9,7 @@ struct VoiceGate {
   static constexpr unsigned onsetMs=60, endMs=1200;
   unsigned used=0, loudMs=0, quietMs=0, resumeMs=0, frames=0;
   bool heard=false, manual=false;
+  uint8_t sens=1; // 0 = low (noisy room), 1 = medium (default), 2 = high (soft/far voice)
   int floor=12, peak=0, maxPeak=0, lastEnergy=0, speechEnergy=0, low=32768, high=0;
 
   bool expired(uint32_t elapsedMs) const { return !heard && elapsedMs>=timeoutMs; }
@@ -39,17 +40,19 @@ struct VoiceGate {
     ++frames;
     energy/=int(frame);
     lastEnergy=energy;
-    // Calibrated for both quiet enclosed mics and noisy rooms on ES8311.
+    // Calibrated for quiet/noisy rooms with user-selectable mic sensitivity (0/1/2).
     // Once speech starts, hold threshold adapts to the user's own voice level
     // above room noise, and single 20 ms noise spikes cannot reset end-of-speech.
-    int pOn=floor*2+45;
-    int eOn=floor+floor/2+12;
-    int eBase=floor+floor*3/5+16;
+    int pOn=sens==0?(floor*3+75):sens==2?(floor*3/2+30):(floor*2+45);
+    int eOn=sens==0?(floor*2+20):sens==2?(floor+floor/3+8):(floor+floor/2+12);
+    int pMin=sens==0?95:sens==2?45:65;
+    int eMin=sens==0?30:sens==2?14:20;
+    int eBase=sens==0?(floor*2+24):(floor+floor*3/5+16);
     int eRel=floor+(speechEnergy>floor?(speechEnergy-floor)/3:0);
     int eHold=eBase>eRel?eBase:eRel;
-    int pHold=floor*2+45;
-    int needPeak=heard?(pHold>65?pHold:65):(pOn>65?pOn:65);
-    int needEnergy=heard?(eHold>22?eHold:22):(eOn>20?eOn:20);
+    int pHold=sens==0?(floor*3+65):(floor*2+45);
+    int needPeak=heard?(pHold>pMin?pHold:pMin):(pOn>pMin?pOn:pMin);
+    int needEnergy=heard?(eHold>eMin+2?eHold:eMin+2):(eOn>eMin?eOn:eMin);
     bool loud=peak>=needPeak && energy>=needEnergy;
     if(loud){
       if(!heard){
