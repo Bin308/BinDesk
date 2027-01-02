@@ -1,3 +1,3 @@
 #pragma once
-#define BIN_VERSION "2.0.1"
-#define BIN_RELEASE 20001
+#define BIN_VERSION "2.0.2"
+#define BIN_RELEASE 20002

@@ -10,7 +10,7 @@
 #include "WifiPicker.h"
 #include "VoiceProto.h"
 namespace Portal {
-enum class Event { Idle, Busy, UpToDate, Settings, Wifi, Rotate, Desk, Display, Ai, Beep, Staged, Failed, Close };
+enum class Event { Idle, Busy, UpToDate, Settings, PromptGet, PromptSet, Wifi, Rotate, Desk, Display, Ai, Beep, Staged, Failed, Close };
 std::atomic<Event> action{Event::Idle};
 std::atomic<bool> accepting{false};
 httpd_handle_t server=nullptr;
@@ -19,6 +19,7 @@ char pin[12]{},ssid[33]{},password[64]{},error[96]{},info[96]{};
 Bin::DeskSettings desk{};
 Bin::DevicePrefs dev{};
 Bin::AiSettings ai{};
+char *promptBuf=nullptr; // 16 KB PSRAM buffer owned by UI task during apply()
 int brightness=65;
 int failures=0;
 // The HTTP task exchanges requests with the UI task through action. Only
@@ -124,7 +125,7 @@ esp_err_t handle(httpd_req_t *r){
     if(!strcmp(r->uri,"/mode"))return reply(r,direct?"ap":"lan");
     if(!strcmp(r->uri,"/desk")||!strcmp(r->uri,"/display"))
       return reply(r,"Hãy tải lại trang quản lý.","404 Not Found");
-    if(strcmp(r->uri,"/settings"))return reply(r,PORTAL,"200 OK",true);
+    if(strcmp(r->uri,"/settings")&&strcmp(r->uri,"/prompt"))return reply(r,PORTAL,"200 OK",true);
   }
   char code[10]{};
   if(httpd_req_get_hdr_value_str(r,"X-Bin-Pin",code,sizeof code)!=ESP_OK||!pin[0]||strcmp(code,pin)){
@@ -132,8 +133,21 @@ esp_err_t handle(httpd_req_t *r){
     reply(r,"Sai PIN hoặc phiên đã đóng.","403 Forbidden");return ESP_FAIL;
   }
   if(action!=Event::Idle||Github::state!=Github::State::Idle){reply(r,"Bin đang bận.","409 Conflict");return ESP_FAIL;}
-  if(r->method==HTTP_GET)return apply(r,Event::Settings,settings);
+  if(r->method==HTTP_GET){
+    if(!strcmp(r->uri,"/prompt")){
+      if(!promptBuf)return reply(r,"Thiếu bộ nhớ.","500 Internal Server Error");
+      return apply(r,Event::PromptGet,promptBuf);
+    }
+    return apply(r,Event::Settings,settings);
+  }
   size_t n=r->content_len;
+  if(!strcmp(r->uri,"/prompt")){
+    if(!promptBuf)return reply(r,"Thiếu bộ nhớ.","500 Internal Server Error");
+    if(n>Bin::maxPersonaBytes)return reply(r,"Mô tả quá 16.000 byte.","400 Bad Request");
+    if(n&&!receive(r,(uint8_t*)promptBuf,n))return reply(r,"Gián đoạn khi gửi mô tả.","400 Bad Request");
+    promptBuf[n]=0;
+    return apply(r,Event::PromptSet,"Đã lưu mô tả tính cách.");
+  }
   bool upload=!strcmp(r->uri,"/ota");
   char data[360]{};
   if(!upload&&(!n||n>=sizeof data||!receive(r,(uint8_t*)data,n)||strlen(data)!=n))

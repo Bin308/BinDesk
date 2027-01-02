@@ -418,7 +418,7 @@ def make_handler(
                 return
             persona_id = (self.headers.get("X-Bin-Persona") or "ngoan").strip().lower()
             voice_id = (self.headers.get("X-Bin-Voice") or "female").strip().lower()
-            custom_prompt = decode_b64_header(self.headers.get("X-Bin-Prompt"), 200)
+            custom_prompt = decode_b64_header(self.headers.get("X-Bin-Prompt"), 16384)
             device_state = decode_b64_header(self.headers.get("X-Bin-State"), 240)
             sys_prompt = build_system_prompt(persona_id, custom_prompt, device_state)
             try:

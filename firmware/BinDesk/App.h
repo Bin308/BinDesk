@@ -19,7 +19,8 @@ struct WifiProfile {char ssid[33];char pass[64];} saved{};
 // One finger. Taps fire on release so a horizontal drag can switch pages instead.
 struct Gesture {bool down=false,consumed=false,moved=false,longDone=false;Point start{},last{};uint64_t at=0;} gest;
 uint64_t ms(){return esp_timer_get_time()/1000ULL;}
-bool paint=true,facePaint=false,dimmed=false,screenOff=false,isTestBoot=false,changing=false,mdns=false,bootHeld=false;
+bool paint=true,facePaint=false,dimmed=false,screenOff=false,isTestBoot=false,changing=false,mdns=false,bootHeld=false,fsOk=false;
+char *customPrompt=nullptr; // 16 KB PSRAM buffer persisted in SPIFFS /persona.txt
 uint64_t started=0,webEnd=0,autoClose=0,checkAt=0,bootAt=0,clockAt=0,retryAt=0,nextTap=0,nextMic=0,nextTry=0,
          lastFrame=0,nextGhCheck=0,washEnd=0,nextWash=0,nextWeather=0,nextChime=0,alertEnd=0,nextVoiceAnim=0;
 int mask=0,hour=-1,minute=-1,yday=-1,washStep=0,alertChimeKind=0;
@@ -60,6 +61,18 @@ bool saveAi(){
     ui.ai=Portal::ai;return false;
   }
   Portal::ai=ui.ai;return true;
+}
+bool savePrompt(const char *src){
+  if(!customPrompt||!fsOk)return false;
+  size_t len=Bin::sanitizePersona(src,customPrompt,Bin::maxPersonaBytes+1);
+  File f=SPIFFS.open("/persona.txt",FILE_WRITE);
+  if(!f)return false;
+  size_t w=len?f.write(reinterpret_cast<const uint8_t*>(customPrompt),len):0;
+  f.close();
+  if(w!=len)return false;
+  // Keep a short preview in ui.ai.custom for rollback compatibility.
+  strlcpy(ui.ai.custom,customPrompt,sizeof ui.ai.custom);
+  return true;
 }
 void buildAiContext(char *out,size_t n){
   char wx[48]="chua co";
@@ -299,7 +312,7 @@ void openVoice(bool autoListen){
       ui.pose=Bin::Pose();ui.pose.expr=Expr::Sad;paint=true;return;
     }
     char ctx[192];buildAiContext(ctx,sizeof ctx);
-    if(Voice::start(ui.ai,ctx)){
+    if(Voice::start(ui.ai,customPrompt,ctx)){
       ui.voiceMode=1;ui.pose=Bin::Pose();ui.pose.expr=Expr::Listening;paint=true;
     }else{
       Sound::stop();
@@ -550,6 +563,18 @@ void networkEvent(){
     Portal::action=Event::Idle;return;
   }
   if(ev==Event::Settings){Portal::readSettings();return;}
+  if(ev==Event::PromptGet){
+    if(Portal::promptBuf){
+      const char *src=(customPrompt&&customPrompt[0])?customPrompt:ui.ai.custom;
+      strlcpy(Portal::promptBuf,src,Bin::maxPersonaBytes+1);
+      Portal::complete(Result::Saved);
+    }else Portal::complete(Result::Failed);
+    return;
+  }
+  if(ev==Event::PromptSet){
+    Portal::complete((Portal::promptBuf&&savePrompt(Portal::promptBuf))?Result::Saved:Result::Failed);
+    return;
+  }
   if(ev==Event::Beep){
     Portal::complete(Sound::preview(Portal::previewVolume)?Result::Saved:Result::Failed);return;
   }
@@ -691,6 +716,10 @@ void begin(){
   ui.flash=ESP.getFlashChipSize()>>20;ui.mem=esp_psram_get_size()>>20;
   ui.g.buf=(uint16_t*)ps_malloc(480*320*2);
   ui.cache=(uint16_t*)ps_malloc(480*320*2);  // optional, speeds up animation frames
+  customPrompt=(char*)ps_malloc(Bin::maxPersonaBytes+1);
+  Portal::promptBuf=(char*)ps_malloc(Bin::maxPersonaBytes+1);
+  if(customPrompt)customPrompt[0]=0;
+  if(Portal::promptBuf)Portal::promptBuf[0]=0;
   if(!ui.g.buf){
     Serial.println("Bin Desk: no PSRAM");
     if(isTestBoot)esp_ota_mark_app_invalid_rollback_and_reboot();
@@ -718,6 +747,19 @@ void begin(){
     if(prefs.getBytesLength("ai20")==sizeof ui.ai)prefs.getBytes("ai20",&ui.ai,sizeof ui.ai);
     Bin::clampAi(ui.ai);
     Portal::ai=ui.ai;
+  }
+  fsOk=SPIFFS.begin(true);
+  if(fsOk&&customPrompt){
+    if(SPIFFS.exists("/persona.txt")){
+      File f=SPIFFS.open("/persona.txt",FILE_READ);
+      if(f){
+        size_t n=f.readBytes(customPrompt,Bin::maxPersonaBytes);
+        customPrompt[n]=0;
+        f.close();
+      }
+    }else if(ui.ai.custom[0]){
+      strlcpy(customPrompt,ui.ai.custom,Bin::maxPersonaBytes+1);
+    }
   }
   ui.pose.open=0;draw();Panel::brightness(ui.brightness);
   ui.touchOk=Panel::initTouch();WiFi.persistent(false);WiFi.setHostname("bin");

@@ -1,6 +1,6 @@
-# Bin Desk v2.0.1
+# Bin Desk v2.0.2
 
-Trợ lý để bàn tiếng Việt có **trợ lý giọng nói AI tùy biến tính cách** cho **LCDWIKI ES3C40P**, ESP32-S3 N16R8, màn hình 4 inch ST7796S, cảm ứng FT6336U, codec ES8311. Bản v2.0.1 hỗ trợ **gọi thẳng Google Gemini miễn phí ngay trên Bin (không cần máy chủ riêng, hoạt động 24/7 khi tắt máy tính)** — nghe hiểu tiếng Việt, nhập vai tùy biến (*Ngoan hiền*, *Lầy lội*, *Trợ lý gọn*, *Động viên* hoặc mô tả tự viết), điều khiển tiện ích bằng giọng nói và đọc giọng nói tiếng Việt qua loa ES8311 kèm nhép miệng. Vẫn hỗ trợ song song chế độ máy chủ riêng [server/bin_server.py](server/bin_server.py). Xem [lộ trình](ROADMAP.md).
+Trợ lý để bàn tiếng Việt có **trợ lý giọng nói AI tùy biến tính cách chi tiết (lên tới ~2.500 từ / 16 KB lưu trong SPIFFS)** cho **LCDWIKI ES3C40P**, ESP32-S3 N16R8, màn hình 4 inch ST7796S, cảm ứng FT6336U, codec ES8311. Hỗ trợ **gọi thẳng Google Gemini miễn phí ngay trên Bin (không cần máy chủ riêng, hoạt động 24/7 khi tắt máy tính)** — nghe hiểu tiếng Việt, nhập vai tùy biến (*Ngoan hiền*, *Lầy lội*, *Trợ lý gọn*, *Động viên* hoặc hồ sơ nhân vật dài tự viết), điều khiển tiện ích bằng giọng nói và đọc giọng nói tiếng Việt qua loa ES8311 kèm nhép miệng. Vẫn hỗ trợ song song chế độ máy chủ riêng [server/bin_server.py](server/bin_server.py). Xem [lộ trình](ROADMAP.md).
 
 ![Màn hình mẫu vẽ từ mã firmware với giờ minh họa](BinDesk.png)
 

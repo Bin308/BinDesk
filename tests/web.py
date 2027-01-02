@@ -33,6 +33,9 @@ with sync_playwright() as pw:
      return self.answer(("DESK\tHuế\t16.4637\t107.5909\t1\t6\t3\t45\t60\t1\t20\t6\t8\n"
                          "DISP\t75\t30\t2\t1\tES3C40P\n"
                          "AI\thttp://192.168.1.9:8787\t1\t1\t0\tLầy lội bạn thân").encode())
+    if self.path=="/prompt":
+     if self.headers.get("X-Bin-Pin")!='012346':return self.answer(b"Wrong PIN",status=403)
+     return self.answer("Dòng 1: Lầy lội\nDòng 2: Thích in 3D".encode())
     if self.path in ("/display","/desk"):errors.append("legacy config read")
     if self.path=="/mode":return self.answer(mode.encode())
     self.answer(page_src.encode(),"text/html")
@@ -51,6 +54,7 @@ with sync_playwright() as pw:
     if self.path=='/display' and fail_save:
      fail_save.pop()
      return self.answer(b"NVS error",status=500)
+    if self.path=='/prompt':return self.answer(b"PROMPT_OK")
     self.answer(b"OK")
   srv=ThreadingHTTPServer(("127.0.0.1",0),Handler)
   Thread(target=srv.serve_forever,daemon=True).start()
@@ -92,7 +96,8 @@ with sync_playwright() as pw:
   assert page.input_value('#vol')=='30' and page.input_value('#bright')=='75'
   assert page.input_value('#aiUrl')=='http://192.168.1.9:8787' and page.input_value('#aiTok')==''
   assert page.locator('#aiTokNote').text_content()=='Đã lưu mã'
-  assert page.input_value('#aiPersona')=='1' and page.input_value('#aiCustom')=='Lầy lội bạn thân'
+  assert page.input_value('#aiPersona')=='1'
+  page.wait_for_function("document.querySelector('#aiCustom').value.includes('Dòng 2')")
   if mode=='ap':
    page.wait_for_selector('#nets button')
    assert scans[-1]==('scan','012346',b'refresh') and len(scans)==8
@@ -132,9 +137,13 @@ with sync_playwright() as pw:
   for volume in ['90','0']:
    page.locator('#vol').evaluate("(el,v)=>{el.value=v; el.dispatchEvent(new Event('input'))}",volume)
    expect_post('beepBtn','beep',volume.encode())
-  page.select_option('#aiPersona','4');page.fill('#aiCustom','Ngoan hiền thích in 3D');page.fill('#aiTok','-')
-  expect_post('saveAi','ai','\t-\t4\t\tNgoan hiền thích in 3D'.encode())
-  assert page.locator('#aiTokNote').text_content()=='Chưa đặt' and page.input_value('#aiTok')==''
+  long_role=("Bin là bạn thân siêu lầy lội thích in 3D.\n"*200).strip()
+  page.select_option('#aiPersona','4');page.fill('#aiCustom',long_role);page.fill('#aiTok','-')
+  page.click('#saveAi')
+  page.wait_for_function("document.querySelector('output').textContent==='PROMPT_OK'")
+  assert posted[-2]==('ai','012346',b'\t-\t4\t\t') and posted[-1]==('prompt','012346',long_role.encode())
+  posted.pop();posted.pop()
+  assert page.locator('#aiTokNote').text_content()=='Chưa đặt' and '2000 từ' in page.locator('#aiCount').text_content()
   page.select_option('#aiMode','gemini')
   assert not page.locator('#aiUrlBox').is_visible()
   page.fill('#aiTok','AIzaFreeKey999')

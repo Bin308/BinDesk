@@ -81,8 +81,8 @@ fieldset{border:0;padding:0;margin:0;min-width:0}fieldset:disabled{display:none}
 <input id="aiTok" type="password" maxlength="63" placeholder="Dán khóa AIza... (để trống = giữ nguyên, nhập - để xóa)" autocomplete="off">
 <div class="pair"><div><label for="aiPersona">Vai trò / Tính cách</label><select id="aiPersona"><option value="0">Ngoan hiền</option><option value="1">Lầy lội</option><option value="2">Trợ lý gọn</option><option value="3">Động viên</option><option value="4">Tùy chỉnh</option></select></div>
 <div><label for="aiVoice">Giọng đọc</label><select id="aiVoice"><option value="0">Nữ</option><option value="1">Nam</option></select></div></div>
-<label for="aiCustom">Mô tả tính cách tùy chỉnh (tối đa 150 ký tự)</label>
-<textarea id="aiCustom" maxlength="150" placeholder="VD: Lầy lội kiểu bạn thân, hay gọi mình là sếp, thích bàn chuyện in 3D..."></textarea>
+<label for="aiCustom">Mô tả tính cách chi tiết · <small id="aiCount">0 từ · 0 / 16.000 byte</small></label>
+<textarea id="aiCustom" rows="7" placeholder="Thoải mái viết chi tiết nhân vật (tới ~2.500 từ tiếng Việt): cách xưng hô, tính cách lầy lội/ngoan hiền, sở thích, ví dụ cách trả lời..."></textarea>
 <button id="saveAi" class="secondary">Lưu trợ lý AI</button></fieldset></section>
 <section><h2>Cập nhật qua Wi-Fi</h2>
 <p>Dùng tệp có đuôi <b>_OTA.bin</b>. Giữ nguồn điện ổn định và xác nhận trên màn hình Bin.</p>
@@ -242,32 +242,45 @@ const syncAiMode=()=>{
  el('aiTok').placeholder=gm?'Dán khóa AIza... (để trống = giữ nguyên, nhập - để xóa)':'Để trống = giữ nguyên, nhập - để xóa';
 };
 el('aiMode').onchange=syncAiMode;syncAiMode();
+const syncAiCount=()=>{
+ const t=el('aiCustom').value.replace(/\r/g,'');
+ const words=t.trim()?t.trim().split(/\s+/).length:0;
+ const bytes=new TextEncoder().encode(t).length;
+ el('aiCount').textContent=words+' từ · '+bytes+' / 16.000 byte';
+};
+el('aiCustom').oninput=syncAiCount;syncAiCount();
 function aiValues(){
  const gm=el('aiMode').value==='gemini';
  const u=gm?'gemini':el('aiUrl').value.trim().replace(/\/+$/,'');
  if(!gm&&u&&!/^https?:\/\/[^/\s:]+/.test(u))throw Error('Địa chỉ máy chủ AI phải bắt đầu bằng http:// hoặc https://');
- const c=el('aiCustom').value.trim().replace(/[\t\r\n]+/g,' ');
- if(new TextEncoder().encode(c).length>159)throw Error('Mô tả tính cách tối đa 159 byte.');
- return [u,el('aiTok').value.trim(),el('aiPersona').value,el('aiVoice').value,c]
+ return [u,el('aiTok').value.trim(),el('aiPersona').value,el('aiVoice').value,'']
 }
 el('saveAi').onclick=()=>{
  if(!baseline||!baseline.ai)return message('Cần tải cài đặt trước khi lưu.');
  try{
   const cur=aiValues(),base=baseline.ai;
+  const promptText=el('aiCustom').value.replace(/\r/g,'');
+  if(new TextEncoder().encode(promptText).length>16000)throw Error('Mô tả tính cách tối đa 16.000 byte (~2.500 từ tiếng Việt).');
   const ch=[
    cur[0]===base[0]?'':(cur[0]||'-'),
    cur[1],
    cur[2]===base[2]?'':cur[2],
    cur[3]===base[3]?'':cur[3],
-   cur[4]===base[4]?'':(cur[4]||'-')
+   ''
   ];
-  if(!ch.some(Boolean))return message('Chưa có thay đổi.');
-  send('ai',ch.join('\t'),()=>{
-   const hasTok=cur[1]==='-'?false:(cur[1]?true:baseline.aiHasTok);
-   baseline.ai=[cur[0],'',cur[2],cur[3],cur[4]];
-   baseline.aiHasTok=hasTok;
-   el('aiTok').value='';el('aiTokNote').textContent=hasTok?'Đã lưu mã':'Chưa đặt';
-  })
+  const aiChanged=ch.some(Boolean);
+  const promptChanged=promptText!==baseline.prompt;
+  if(!aiChanged&&!promptChanged)return message('Chưa có thay đổi.');
+  const sendPrompt=()=>send('prompt',promptText,()=>{baseline.prompt=promptText;syncAiCount()});
+  if(aiChanged){
+   send('ai',ch.join('\t'),()=>{
+    const hasTok=cur[1]==='-'?false:(cur[1]?true:baseline.aiHasTok);
+    baseline.ai=[cur[0],'',cur[2],cur[3],''];
+    baseline.aiHasTok=hasTok;
+    el('aiTok').value='';el('aiTokNote').textContent=hasTok?'Đã lưu mã':'Chưa đặt';
+    if(promptChanged)setTimeout(sendPrompt,0);
+   })
+  }else sendPrompt();
  }catch(e){message(e.message)}
 };
 function fillSettings(text){
@@ -286,7 +299,8 @@ function fillSettings(text){
   el('aiTok').value='';
   aiHasTok=a[2]==='1';el('aiTokNote').textContent=aiHasTok?'Đã lưu mã':'Chưa đặt';
   el('aiPersona').value=a[3];el('aiVoice').value=a[4];el('aiCustom').value=a[5];
-  aiBase=[a[1],'',a[3],a[4],a[5]];
+  syncAiCount();
+  aiBase=[a[1],'',a[3],a[4],''];
  }
  el('city').value=f[1];el('lat').value=f[2];el('lon').value=f[3];
  const match=[...el('citySel').options].find(o=>{
@@ -303,7 +317,7 @@ function fillSettings(text){
  el('nightOn').checked=f[9]==='1';el('nStart').value=f[10];el('nEnd').value=f[11];el('nLight').value=f[12];
  el('bright').value=d[1];el('vol').value=d[2];el('themeSel').value=d[3];el('styleSel').value=d[4];
  syncDispLabels();
- baseline={desk:deskValues(),display:displayValues(),ai:aiBase,aiHasTok};
+ baseline={desk:deskValues(),display:displayValues(),ai:aiBase,aiHasTok,prompt:el('aiCustom').value};
  el('foot').textContent='Bin Desk · '+d[5];
  el('deskFields').disabled=el('displayFields').disabled=false;
  el('aiFields').disabled=!aiBase
@@ -326,6 +340,15 @@ async function loadSettings(){
   const text=await res.text();
   if(req!==loading||pin!==el('code').value)return;
   fillSettings(text);status.textContent='Đã tải cài đặt của Bin.';
+  if(baseline&&baseline.ai){
+   try{
+    const pr=await fetch('/prompt',{cache:'no-store',headers:{'X-Bin-Pin':pin},signal:req.signal});
+    if(pr.ok&&req===loading&&pin===el('code').value){
+     const pt=(await pr.text()).replace(/\r/g,'');
+     el('aiCustom').value=pt;baseline.prompt=pt;syncAiCount();
+    }
+   }catch(_){}
+  }
  }catch(e){
   if(req===loading&&pin===el('code').value){
    lockSettings();status.textContent=error;el('retry').hidden=false;

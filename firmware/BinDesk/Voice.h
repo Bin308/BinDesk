@@ -24,6 +24,8 @@ char userText[257]{}, replyText[513]{}, cmdText[257]{}, error[96]{};
 struct Job {
   Bin::AiSettings ai;
   char context[192];
+  char *longPrompt=nullptr; // PSRAM copy of up to 16 KB custom persona
+  ~Job(){if(longPrompt)free(longPrompt);}
 };
 
 inline bool readExact(esp_http_client_handle_t c,uint8_t *dst,size_t n){
@@ -85,18 +87,21 @@ inline void playPcm24k(const int16_t *pcm24,size_t totalSamples){
 
 inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job){
   if(!job.ai.token[0])return "Chưa nhập Gemini API key";
-  // 1. Build JSON request for gemini-2.5-flash in PSRAM.
+  // 1. Build JSON request for gemini-2.5-flash in PSRAM (supports up to 16 KB persona).
+  size_t customLen=job.longPrompt?strlen(job.longPrompt):strlen(job.ai.custom);
+  size_t sysCap=customLen+1536;
+  size_t escCap=sysCap*2+64;
   size_t b64Cap=((totalWav+2)/3)*4+16;
-  size_t reqCap=b64Cap+4096;
+  size_t reqCap=b64Cap+escCap+1024;
   char *reqBuf=(char*)ps_malloc(reqCap);
-  char *sysPrompt=(char*)ps_malloc(1536);
-  char *escPrompt=(char*)ps_malloc(2048);
+  char *sysPrompt=(char*)ps_malloc(sysCap);
+  char *escPrompt=(char*)ps_malloc(escCap);
   if(!reqBuf||!sysPrompt||!escPrompt){
     free(reqBuf);free(sysPrompt);free(escPrompt);
     return "Thiếu PSRAM gọi Gemini";
   }
-  Bin::buildPersonaPrompt(job.ai,job.context,sysPrompt,1536);
-  Bin::jsonEscape(sysPrompt,escPrompt,2048);
+  Bin::buildPersonaPrompt(job.ai,job.longPrompt,job.context,sysPrompt,sysCap);
+  Bin::jsonEscape(sysPrompt,escPrompt,escCap);
   free(sysPrompt);
   int headLen=snprintf(reqBuf,reqCap,
     "{\"systemInstruction\":{\"parts\":[{\"text\":\"%s\"}]},"
@@ -291,6 +296,9 @@ inline void voiceTask(void *arg){
     else{strlcpy(error,gErr,sizeof error);state=State::Failed;}
     vTaskDelete(nullptr);return;
   }
+  const char *promptSrc=(job->longPrompt&&job->longPrompt[0])?job->longPrompt:job->ai.custom;
+  size_t promptLen=strlen(promptSrc);
+  size_t promptB64Cap=promptLen?(((promptLen+2)/3)*4+8):0;
   char endpoint[120];
   snprintf(endpoint,sizeof endpoint,"%s/v1/voice",job->ai.url);
   esp_http_client_config_t cfg={};
@@ -298,7 +306,7 @@ inline void voiceTask(void *arg){
   if(!strncmp(endpoint,"https://",8))cfg.crt_bundle_attach=esp_crt_bundle_attach;
   cfg.timeout_ms=28000;
   cfg.buffer_size=4096;
-  cfg.buffer_size_tx=2048;
+  cfg.buffer_size_tx=int(max(size_t(2048),min(size_t(24576),promptB64Cap+1024)));
   cfg.method=HTTP_METHOD_POST;
   auto c=esp_http_client_init(&cfg);
   if(!c){
@@ -314,10 +322,13 @@ inline void voiceTask(void *arg){
     char auth[80];snprintf(auth,sizeof auth,"Bearer %s",job->ai.token);
     esp_http_client_set_header(c,"Authorization",auth);
   }
-  if(job->ai.custom[0]){
-    char b64[240]{};
-    Bin::base64Encode(reinterpret_cast<const uint8_t*>(job->ai.custom),strlen(job->ai.custom),b64,sizeof b64);
-    esp_http_client_set_header(c,"X-Bin-Prompt",b64);
+  char *promptB64=nullptr;
+  if(promptLen){
+    promptB64=(char*)ps_malloc(promptB64Cap);
+    if(promptB64){
+      Bin::base64Encode(reinterpret_cast<const uint8_t*>(promptSrc),promptLen,promptB64,promptB64Cap);
+      esp_http_client_set_header(c,"X-Bin-Prompt",promptB64);
+    }
   }
   if(job->context[0]){
     char b64[272]{};
@@ -395,6 +406,7 @@ inline void voiceTask(void *arg){
     esp_http_client_close(c);
   }
   esp_http_client_cleanup(c);
+  if(promptB64)free(promptB64);
   if(wav)free(wav);
   delete job;
   if(cancelReq.load()){state=State::Idle;}
@@ -403,7 +415,7 @@ inline void voiceTask(void *arg){
   vTaskDelete(nullptr);
 }
 
-inline bool start(const Bin::AiSettings &ai,const char *context){
+inline bool start(const Bin::AiSettings &ai,const char *longCustom,const char *context){
   State st=state.load();
   if(st==State::Listening||st==State::Thinking||st==State::Speaking)return false;
   if(!Bin::aiConfigured(ai)){
@@ -416,6 +428,11 @@ inline bool start(const Bin::AiSettings &ai,const char *context){
     state=State::Failed;return false;
   }
   job->ai=ai;
+  if(longCustom&&longCustom[0]){
+    size_t n=min(strlen(longCustom),Bin::maxPersonaBytes);
+    job->longPrompt=(char*)ps_malloc(n+1);
+    if(job->longPrompt){memcpy(job->longPrompt,longCustom,n);job->longPrompt[n]=0;}
+  }
   strlcpy(job->context,context?context:"",sizeof job->context);
   stopReq=false;cancelReq=false;cmdPending=false;
   micLevel=0;speakLevel=0;recMs=0;

@@ -3,6 +3,8 @@
 #include <Wire.h>
 #include <SPI.h>
 #include <Preferences.h>
+#include <FS.h>
+#include <SPIFFS.h>
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <ESP_I2S.h>

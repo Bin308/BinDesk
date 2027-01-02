@@ -296,6 +296,17 @@ int main(){
     assert(base64Decode((const char*)ipb,8,ipb,sizeof ipb)==5&&!memcmp(ipb,"Hello",5));
     int16_t in24[6]={0,100,200,300,400,500},out16[4]{};
     assert(resample24kTo16k(in24,6,out16,4)==4&&out16[0]==0&&out16[1]==150&&out16[2]==300&&out16[3]==450);
+    // Long multi-line persona (~2000 words / up to 16 KB) sanitization and UTF-8 safe trimming
+    std::string longRole;
+    for(int i=0;i<500;i++)longRole+="Lầy lội vui vẻ\n";
+    std::vector<char> san(maxPersonaBytes+1);
+    size_t sanLen=sanitizePersona(longRole.c_str(),san.data(),san.size());
+    assert(sanLen>5000&&sanLen<=maxPersonaBytes&&strchr(san.data(),'\n')!=nullptr);
+    char tiny[6]{};
+    assert(sanitizePersona("Đà Nẵng",tiny,sizeof tiny)==4&&!strcmp(tiny,"Đà"));
+    std::vector<char> sys(sanLen+1536);
+    buildPersonaPrompt(ai,san.data(),"Gio 11:00",sys.data(),sys.size());
+    assert(strstr(sys.data(),"Lầy lội vui vẻ")!=nullptr&&strstr(sys.data(),"Gio 11:00")!=nullptr);
     char b64[32]{};base64Encode((const uint8_t*)"Bin",3,b64,sizeof b64);assert(!strcmp(b64,"Qmlu"));
     uint8_t wav[44]{};writeWavHeader(wav,3200,16000);
     assert(!memcmp(wav,"RIFF",4)&&!memcmp(wav+8,"WAVEfmt ",8)&&!memcmp(wav+36,"data",4));

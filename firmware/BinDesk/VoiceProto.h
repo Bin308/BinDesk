@@ -15,6 +15,7 @@ constexpr const char *personaIds[personaCount]={"ngoan","lay","gon","dongvien","
 constexpr int voiceCount=2;
 constexpr const char *voiceNames[voiceCount]={"Nữ (Hoài My)","Nam (Nam Minh)"};
 constexpr const char *voiceIds[voiceCount]={"female","male"};
+constexpr size_t maxPersonaBytes=16000; // ~2,500 Vietnamese words in UTF-8
 
 struct AiSettings {
   uint8_t version=1;
@@ -349,25 +350,48 @@ inline size_t resample24kTo16k(const int16_t *in24,size_t inSamples,int16_t *out
   return want;
 }
 
-inline void buildPersonaPrompt(const AiSettings &ai,const char *context,char *out,size_t cap){
+// Sanitize multi-line UTF-8 persona text (keeps newlines/tabs, trims safely at UTF-8 boundary).
+inline size_t sanitizePersona(const char *src,char *dst,size_t cap){
+  if(!dst||!cap)return 0;
+  if(!src){dst[0]=0;return 0;}
+  size_t limit=cap-1;
+  if(limit>maxPersonaBytes)limit=maxPersonaBytes;
+  size_t o=0;
+  for(const char *p=src;*p&&o<limit;++p){
+    unsigned char c=uint8_t(*p);
+    if(c=='\r')continue;
+    if(c>=32||c=='\n'||c=='\t')dst[o++]=char(c);
+  }
+  while(o>0&&(uint8_t(dst[o-1])&0xC0)==0x80)o--;
+  if(o>0&&(uint8_t(dst[o-1])&0x80)){
+    unsigned char lead=uint8_t(dst[o-1]);
+    size_t need=(lead&0xE0)==0xC0?2:(lead&0xF0)==0xE0?3:4;
+    if(need>1)o--;
+  }
+  dst[o]=0;
+  return o;
+}
+
+inline void buildPersonaPrompt(const AiSettings &ai,const char *longCustom,const char *context,char *out,size_t cap){
   static const char *roles[personaCount]={
     "Ban la Bin, tro ly de ban nho nhan, ngoan hien, le phep, diu dang va am ap. Xung Bin hoac em.",
     "Ban la Bin, tro ly de ban sieu lay loi, hai huoc, ca khia nhe duyen dang kieu ban than Gen Z, nhung van lam chuan moi lenh.",
     "Ban la Bin, tro ly cong viec chuyen nghiep, ngan gon, di thang vao trong tam, ro rang va lich su.",
     "Ban la Bin, nguoi ban de ban giau nang luong tich cuc, luon co vu, khen ngoi va tiep suc.",
-    "Ban la Bin, tro ly de ban tieng Viet linh hoat, nhap vai tron ven theo mo ta tinh cach cua nguoi dung."
+    "Ban la Bin, tro ly de ban tieng Viet linh hoat, nhap vai tron ven theo mo ta tinh cach chi tiet cua nguoi dung."
   };
   const char *base=roles[ai.persona%personaCount];
+  const char *extra=(longCustom&&longCustom[0])?longCustom:ai.custom;
   snprintf(out,cap,
     "%s%s%s%s%s\n"
-    "Tra loi tieng Viet co dau tu nhien, ngan gon 1-2 cau (toi da 35 tu), khong markdown, khong emoji.\n"
+    "Tra loi tieng Viet co dau tu nhien, ngan gon 1-3 cau (toi da 45 tu), khong markdown, khong emoji.\n"
     "Tra ve DUY NHAT 1 JSON: {\"user_text\":\"cau nguoi dung noi\",\"reply\":\"cau Bin tra loi\","
     "\"expr\":\"neutral|happy|sad|surprised|love|sleepy\",\"commands\":[]}.\n"
     "Lenh commands (chi them khi duoc yeu cau): timer:<60..5940>, timer:stop, timer:reset, "
     "pomo:start, pomo:pause, pomo:next, pomo:reset, alarm:on:HH:MM, alarm:off, bright:<10..100>, "
     "vol:<0..100>, theme:<0..4>, style:<0..2>, night:on, night:off, water:<0..180>, rest:<0..180>, weather:refresh.",
     base,
-    ai.custom[0]?"\nTinh cach nguoi dung chi dinh: ":"",ai.custom,
+    extra[0]?"\nMo ta vai tro va tinh cach chi tiet:\n":"",extra,
     (context&&context[0])?"\nTrang thai Bin: ":"",context?context:"");
 }
 }
