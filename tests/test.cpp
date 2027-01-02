@@ -1,6 +1,8 @@
 #include "../firmware/BinDesk/Screen.h"
 #include "../firmware/BinDesk/Package.h"
 #include "../firmware/BinDesk/Settings.h"
+#include "../firmware/BinDesk/WifiPicker.h"
+#include <string>
 #include <cassert>
 #include <algorithm>
 #include <vector>
@@ -11,7 +13,62 @@ static Point glass(int col,int row,uint8_t madctl){
   assert((madctl&0xA0)==0 && (madctl&0x08));
   return {row,(madctl&0x40)?319-col:col};
 }
+// Exercise the same picker the HTTP server uses, with a scripted radio.
+struct TestRadio {
+  struct Record {std::string name;int rssi;int locked;};
+  struct {
+    struct {bool available=true;bool begin(bool connect){assert(!connect);return available;}} STA;
+    std::vector<Record> records;
+    int timeout=0,complete=-1;
+    void setScanTimeout(int t){timeout=t;}
+    int scanNetworks(bool async,bool hidden,bool passive,int duration){
+      assert(!async&&!hidden&&!passive&&duration==160&&timeout==3500);
+      return int(records.size());
+    }
+    void scanDelete(){records.clear();}
+    int scanComplete(){return complete;}
+    std::string SSID(uint8_t i){return records.at(i).name;}
+    int RSSI(uint8_t i){return records.at(i).rssi;}
+    int encryptionType(uint8_t i){return records.at(i).locked;}
+  } wifi;
+  uint32_t at=0;
+  int starts=0,cancels=0,startResult=-1;
+  bool passive=false;
+  uint32_t now(){return at;}
+  int startScan(bool listen){starts++;passive=listen;return startResult;}
+  void cancelScan(){cancels++;}
+};
+static void testPicker(){
+  using S=WifiPicker::Status;
+  TestRadio r;WifiPicker p;
+  r.at=UINT32_MAX-100;
+  r.wifi.records={{"Bàn", -42,3},{"", -43,0},{"Bàn",-53,3},{"Khách",-62,0},{"bad\nname",-70,0}};
+  p.prepare(r);r.at+=300;
+  assert(p.request(r,false)==S::Ready&&r.starts==0&&p.count==2&&r.wifi.records.empty());
+  assert(!strcmp(p.rows,"-42\t1\tBàn\n-62\t0\tKhách\n"));
+  assert(p.request(r,true)==S::Pending&&r.starts==1&&!r.passive);
+  assert(p.request(r,true)==S::Pending&&r.starts==1); // no overlapping scans
+  r.wifi.complete=0;
+  assert(p.request(r,false)==S::Pending);
+  r.at+=449;assert(p.request(r,false)==S::Pending&&r.starts==1);
+  r.at+=1;assert(p.request(r,false)==S::Pending&&r.starts==2&&r.passive);
+  r.wifi.records={{"New",-37,0}};r.wifi.complete=1;
+  assert(p.request(r,false)==S::Ready&&p.count==1&&!strcmp(p.rows,"-37\t0\tNew\n"));
+  r.at+=WifiPicker::ttlMs;
+  assert(p.request(r,false)==S::Pending&&r.starts==3);
+  r.wifi.complete=-1;p.close(r);assert(r.cancels==1&&!p.rows[0]&&p.count==0);
+  r.wifi.STA.available=false;p.prepare(r);assert(p.count==WifiPicker::failed);
+  r.startResult=-2;assert(p.request(r,false)==S::Pending);
+  r.at+=500;assert(p.request(r,false)==S::Failed);
+  r.startResult=0;assert(p.request(r,true)==S::Pending);
+  r.at+=500;assert(p.request(r,false)==S::Empty&&p.count==0);
+  for(int i=0;i<90;i++)r.wifi.records.push_back({std::string(30,'a')+std::to_string(10+i),-100,1});
+  assert(p.collect(r,90,r.at)==64&&strlen(p.rows)<sizeof p.rows);
+  p.close(r);assert(!p.rows[0]);
+  puts("Wi-Fi picker: initial scan, cache, refresh, passive retry, errors, cancellation and bounds passed.");
+}
 int main(){
+  testPicker();
   assert(axisMask(255,255)==0);
   for(bool flipped:{false,true}){
     for(int row=0;row<480;++row)for(int col=0;col<320;++col){
@@ -79,6 +136,8 @@ int main(){
   run(Page::Home,"home.ppm");run(Page::Face,"face.ppm");run(Page::Test,"test.ppm");
   strcpy(ui.ip,"192.168.100.200");strcpy(ui.pin,"123456");ui.remain=600;
   run(Page::Manage,"manage.ppm");ui.apOpen=true;strcpy(ui.ap,"Bin-9F65");strcpy(ui.password,"TEST123456");
+  for(int count:{-2,-1,0,64}){ui.wifiCount=count;run(Page::Network,nullptr);}
+  ui.progress=-1;run(Page::Progress,nullptr);ui.progress=0;ui.wifiCount=7;
   run(Page::Network,"wifi.ppm");run(Page::Calibrate,nullptr);run(Page::Progress,nullptr);
   strcpy(ui.digest,"DB9F6A33C454A6555234");strcpy(ui.version,"Bin v" BIN_VERSION);run(Page::Confirm,"confirm.ppm");
   run(Page::Notice,nullptr);run(Page::Install,nullptr);

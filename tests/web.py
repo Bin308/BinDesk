@@ -41,7 +41,11 @@ with sync_playwright() as pw:
     if self.path=='/scan':
      scans.append(post)
      if post[1]!='012346':return self.answer(b"Wrong PIN",status=403)
-     return self.answer(b'' if len(scans)==2 else networks)
+     if len(scans) in (1,2,4):return self.answer(b'busy',status=202)
+     if len(scans)==5:return self.answer(b'')
+     if len(scans)==6:return self.answer(b'busy',status=409)
+     if len(scans)==7:return self.answer(b'Network unavailable',status=503)
+     return self.answer(networks)
     posted.append(post)
     if self.path=='/display' and fail_save:
      fail_save.pop()
@@ -50,7 +54,7 @@ with sync_playwright() as pw:
   srv=ThreadingHTTPServer(("127.0.0.1",0),Handler)
   Thread(target=srv.serve_forever,daemon=True).start()
   page.goto("http://127.0.0.1:%d/"%srv.server_port)
-  page.set_default_timeout(2500)
+  page.set_default_timeout(6000)
   page.wait_for_selector('#wifi' if mode=='ap' else '#remote')
   assert page.locator('#wifi').is_visible()==(mode=='ap')
   assert page.evaluate("document.documentElement.scrollWidth <= 360")
@@ -66,6 +70,20 @@ with sync_playwright() as pw:
   for count in [2,3]:
    page.wait_for_selector('#retry')
    assert len(reads)==count and page.is_disabled('#saveDesk') and page.is_disabled('#saveDisp')
+   if mode=='ap' and count==2:
+    # A 503 reading settings must not block the independent, PIN-checked picker.
+    page.wait_for_selector('#nets button')
+    assert [s[2] for s in scans]==[b'auto',b'poll',b'poll']
+    page.click('#rescan')
+    page.wait_for_function("document.querySelector('#scanNote').textContent.includes('Chưa thấy')")
+    assert not page.locator('#nets button').count() and scans[-1][2]==b'poll'
+   if mode=='ap' and count==3:
+    # The second settings reply was truncated. Dò lại must still reach the device.
+    page.click('#rescan')
+    page.wait_for_function("document.querySelector('#scanNote').textContent==='Network unavailable'")
+    assert page.is_disabled('#saveDesk')
+    page.click('#rescan')
+    page.wait_for_selector('#nets button')
    page.click('#retry')
   page.wait_for_function("document.querySelector('#saveDesk').matches(':enabled')")
   assert reads==['012345','012346','012346','012346']
@@ -73,7 +91,7 @@ with sync_playwright() as pw:
   assert page.input_value('#vol')=='30' and page.input_value('#bright')=='75'
   if mode=='ap':
    page.wait_for_selector('#nets button')
-   assert scans[-1]==('scan','012346',b'1') and len(scans)==1
+   assert scans[-1]==('scan','012346',b'refresh') and len(scans)==8
    assert page.locator('#nets bdi').all_text_contents()==['Wi-Fi Bàn','Khách','a'*32,'<img src=x onerror=alert(1)>']
    assert not page.locator('#nets img').count()
    assert page.evaluate("document.documentElement.scrollWidth <= 360")
@@ -84,11 +102,8 @@ with sync_playwright() as pw:
    page.click('#join');assert not posted
    page.fill('#pass','abc12345');page.locator('#nets button').nth(1).click()
    assert page.input_value('#ssid')=='Khách' and page.input_value('#pass')==''
-   page.click('#rescan')
-   page.wait_for_function("document.querySelector('#scanNote').textContent.includes('Chưa thấy')")
-   assert not page.locator('#nets button').count()
    page.fill('#ssid','Wi-Fi ẩn');page.fill('#pass','abc12345')
-   page.click('#rescan');page.wait_for_selector('#nets button')
+   page.click('#rescan');page.wait_for_function("!document.querySelector('#rescan').disabled")
    assert page.input_value('#ssid')=='Wi-Fi ẩn' and page.input_value('#pass')=='abc12345'
    page.click('#join')
    page.wait_for_function("document.querySelector('output').textContent==='OK'")
@@ -122,8 +137,8 @@ with sync_playwright() as pw:
   page.set_input_files('#file',ota);page.click('#upload')
   page.wait_for_function("document.querySelector('output').textContent==='OK'")
   assert posted.pop()==('ota','012346',ota.read_bytes())
-  assert len(scans)==(3 if mode=='ap' else 0)
+  assert len(scans)==(9 if mode=='ap' else 0)
   assert not errors,errors
   page.close();srv.shutdown();srv.server_close()
  browser.close()
- print("AP/LAN, PIN, read retry, partial save, NVS failure, zero coordinates, speaker preview, auto scan, sorting, hostile SSID, refresh, hidden SSID, UTF-8 Wi-Fi and OTA passed.")
+ print("AP/LAN, PIN, scan despite settings failure, async poll, empty list, busy retry, partial save, NVS failure, zero coordinates, speaker preview, auto scan, sorting, hostile SSID, refresh, hidden SSID, UTF-8 Wi-Fi and OTA passed.")

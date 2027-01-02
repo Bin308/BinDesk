@@ -1,8 +1,14 @@
-# Bin Desk v1.3.1
+# Bin Desk v1.3.2
 
 Trợ lý để bàn tiếng Việt cho **LCDWIKI ES3C40P**, ESP32-S3 N16R8, màn hình 4 inch ST7796S, cảm ứng FT6336U. Bản v1.3 hoàn thiện toàn bộ giai đoạn 1–4: khuôn mặt biểu cảm, tiện ích để bàn (âm lịch, thời tiết, Pomodoro, hẹn giờ, báo thức, nhắc uống nước/nghỉ mắt, chế độ đêm), 5 bảng màu giao diện, 3 bố cục trang chính, điều chỉnh âm lượng/độ sáng trên Bin và qua trang quản lý điện thoại/máy tính, cùng OTA trực tiếp từ GitHub có ký số và tự khôi phục khi lỗi. Trò chuyện AI bắt đầu từ v2.0. Xem [lộ trình](ROADMAP.md).
 
 ![Màn hình mẫu vẽ từ mã firmware với giờ minh họa](BinDesk.png)
+
+## Dò Wi-Fi trong v1.3.2
+
+1. Mở **Cài đặt → Wi-Fi**. Nếu Bin đang dùng mạng nhà, chọn **Đổi Wi-Fi**. Bin dò các mạng 2,4 GHz trong vài giây trước khi mở điểm phát. Bên cạnh thời gian còn lại, màn hình báo số mạng tìm thấy hoặc lỗi dò.
+2. Kết nối điện thoại với Wi-Fi của Bin. Mở lại [trang thiết lập](http://192.168.4.1) và nhập PIN. Danh sách mạng có thể hiển thị ngay cả khi chưa tải được các cài đặt khác. Bin chỉ giữ kết quả tạm trong phiên này và dùng lại tối đa 90 giây.
+3. Chọn tên mạng hoặc bấm **Dò lại** để làm mới. Bin thử thêm một lượt nếu lượt đầu thất bại hoặc không có tên mạng. Với mạng ẩn, nhập tên thủ công. Danh sách chỉ mở trên điểm phát của Bin sau khi kiểm tra PIN.
 
 ## Thay đổi trong v1.3.1
 
