@@ -92,10 +92,24 @@ inline void playPcm(const int16_t *pcm,size_t totalSamples,uint32_t sampleRate=2
 
 inline int geminiChatIdx=0;
 inline int geminiTtsIdx=0;
+inline uint16_t deadChatMask=0;
+inline uint16_t deadTtsMask=0;
+inline uint32_t lastKeyHash=0;
+
+inline uint32_t fnvHash(const char *s){
+  uint32_t h=2166136261u;
+  for(;*s;++s){h^=uint8_t(*s);h*=16777619u;}
+  return h;
+}
+inline void waitAbortable(int msTotal){
+  for(int w=0;w<msTotal&&!cancelReq.load();w+=50)delay(50);
+}
 
 inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job){
   if(!job.ai.token[0])return "Chưa nhập Gemini API key";
   if(time(nullptr)<1735689600)return "Bin chưa đồng bộ giờ, thử lại sau vài giây";
+  uint32_t kh=fnvHash(job.ai.token);
+  if(kh!=lastKeyHash){lastKeyHash=kh;deadChatMask=0;deadTtsMask=0;geminiChatIdx=0;geminiTtsIdx=0;}
   ttsNote[0]=0;
   // 1. Build JSON request for Gemini Flash in PSRAM (supports up to 16 KB persona).
   size_t customLen=job.longPrompt?strlen(job.longPrompt):strlen(job.ai.custom);
@@ -129,78 +143,92 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
   memcpy(reqBuf+pos,tail,tailLen+1);
   pos+=tailLen;
 
-  // Auto-fallback across current & legacy Gemini Flash models so new/old keys never stall on 404 or single-model 429.
+  // Auto-fallback across Flash-Lite & Flash models on 404, 429, and transient 5xx (503 high demand).
   static const char *chatModels[]={
-    "gemini-flash-latest",
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.6-flash",
+    "gemini-3.8-flash",
+    "gemini-flash-latest",
     "gemini-2.5-flash"
   };
   constexpr int chatCount=int(sizeof(chatModels)/sizeof(chatModels[0]));
+  if(deadChatMask==((1u<<chatCount)-1u))deadChatMask=0;
   const char *err="Không kết nối được Gemini";
   bool ok=false;
-  for(int attempt=0;attempt<chatCount&&!ok&&!cancelReq.load();attempt++){
-    int idx=(geminiChatIdx+attempt)%chatCount;
-    char url[160];
-    snprintf(url,sizeof url,
-      "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent",chatModels[idx]);
-    esp_http_client_config_t cfg={};
-    cfg.url=url;
-    cfg.crt_bundle_attach=esp_crt_bundle_attach;
-    cfg.timeout_ms=30000;
-    cfg.buffer_size=4096;
-    cfg.buffer_size_tx=2048;
-    cfg.method=HTTP_METHOD_POST;
-    auto c=esp_http_client_init(&cfg);
-    if(!c){err="Không thể tạo kết nối HTTPS";break;}
-    esp_http_client_set_header(c,"Content-Type","application/json");
-    esp_http_client_set_header(c,"x-goog-api-key",job.ai.token);
-    bool tryNext=false;
-    esp_err_t openRc=esp_http_client_open(c,int(pos));
-    if(openRc!=ESP_OK){
-      snprintf(errDetail,sizeof errDetail,"Không kết nối được Gemini (%s)",esp_err_to_name(openRc));
-      err=errDetail;
-    }else{
-      bool sent=writeAll(c,reqBuf,pos);
-      if(!sent)err="Gửi âm thanh lên Gemini bị gián đoạn";
-      else{
-        esp_http_client_fetch_headers(c);
-        int status=esp_http_client_get_status_code(c);
-        Serial.printf("Gemini chat [%s] HTTP %d\n",chatModels[idx],status);
-        if(status==404){
-          snprintf(errDetail,sizeof errDetail,"Model Gemini không khả dụng (HTTP 404)");
-          err=errDetail;tryNext=true;
-        }else if(status==429){
-          err="Hết lượt Gemini miễn phí, thử lại sau";
-          tryNext=true;
-        }else if(status==400||status==401||status==403){
-          snprintf(errDetail,sizeof errDetail,"Gemini từ chối khóa API (HTTP %d). Kiểm tra lại khóa",status);
-          err=errDetail;
-        }else if(status!=200){
-          snprintf(errDetail,sizeof errDetail,"Gemini phản hồi lỗi (HTTP %d)",status);
-          err=errDetail;
-        }else{
-          char *resp=(char*)ps_malloc(32768);
-          if(!resp)err="Thiếu PSRAM đọc phản hồi";
-          else{
-            readUpTo(c,resp,32768);
-            Bin::Expr ex=Bin::Expr::Happy;
-            userText[0]=replyText[0]=cmdText[0]=0;
-            if(Bin::parseGeminiReply(resp,ex,userText,sizeof userText,replyText,sizeof replyText,cmdText,sizeof cmdText)){
-              replyExpr=uint8_t(ex);
-              if(cmdText[0])cmdPending=true;
-              geminiChatIdx=idx;
-              ok=true;
-            }else err="Không đọc được câu trả lời Gemini";
-            free(resp);
+  for(int pass=0;pass<2&&!ok&&!cancelReq.load();pass++){
+    bool saw5xx=false, fatal=false;
+    for(int attempt=0;attempt<chatCount&&!ok&&!fatal&&!cancelReq.load();attempt++){
+      int idx=(geminiChatIdx+attempt)%chatCount;
+      if(deadChatMask&(1u<<idx))continue;
+      char url[160];
+      snprintf(url,sizeof url,
+        "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent",chatModels[idx]);
+      esp_http_client_config_t cfg={};
+      cfg.url=url;
+      cfg.crt_bundle_attach=esp_crt_bundle_attach;
+      cfg.timeout_ms=25000;
+      cfg.buffer_size=4096;
+      cfg.buffer_size_tx=2048;
+      cfg.method=HTTP_METHOD_POST;
+      auto c=esp_http_client_init(&cfg);
+      if(!c){err="Không thể tạo kết nối HTTPS";fatal=true;break;}
+      esp_http_client_set_header(c,"Content-Type","application/json");
+      esp_http_client_set_header(c,"x-goog-api-key",job.ai.token);
+      bool tryNext=false;
+      esp_err_t openRc=esp_http_client_open(c,int(pos));
+      if(openRc!=ESP_OK){
+        snprintf(errDetail,sizeof errDetail,"Không kết nối được Gemini (%s)",esp_err_to_name(openRc));
+        err=errDetail;fatal=true;
+      }else{
+        bool sent=writeAll(c,reqBuf,pos);
+        if(!sent){err="Gửi âm thanh lên Gemini bị gián đoạn";fatal=true;}
+        else{
+          esp_http_client_fetch_headers(c);
+          int status=esp_http_client_get_status_code(c);
+          Serial.printf("Gemini chat [%s] HTTP %d\n",chatModels[idx],status);
+          if(status==404){
+            deadChatMask|=(1u<<idx);
+            snprintf(errDetail,sizeof errDetail,"Model Gemini không khả dụng (HTTP 404)");
+            err=errDetail;tryNext=true;
+          }else if(status==429){
+            err="Hết lượt Gemini miễn phí, thử lại sau";
+            tryNext=true;
+          }else if(status==500||status==502||status==503||status==504){
+            snprintf(errDetail,sizeof errDetail,"Máy chủ Gemini quá tải (HTTP %d), thử lại sau",status);
+            err=errDetail;saw5xx=true;tryNext=true;
+          }else if(status==400||status==401||status==403){
+            snprintf(errDetail,sizeof errDetail,"Gemini từ chối khóa API (HTTP %d). Kiểm tra lại khóa",status);
+            err=errDetail;fatal=true;
+          }else if(status!=200){
+            snprintf(errDetail,sizeof errDetail,"Gemini phản hồi lỗi (HTTP %d)",status);
+            err=errDetail;fatal=true;
+          }else{
+            char *resp=(char*)ps_malloc(32768);
+            if(!resp){err="Thiếu PSRAM đọc phản hồi";fatal=true;}
+            else{
+              readUpTo(c,resp,32768);
+              Bin::Expr ex=Bin::Expr::Happy;
+              userText[0]=replyText[0]=cmdText[0]=0;
+              if(Bin::parseGeminiReply(resp,ex,userText,sizeof userText,replyText,sizeof replyText,cmdText,sizeof cmdText)){
+                replyExpr=uint8_t(ex);
+                if(cmdText[0])cmdPending=true;
+                geminiChatIdx=idx;
+                ok=true;
+              }else{err="Không đọc được câu trả lời Gemini";tryNext=true;}
+              free(resp);
+            }
           }
         }
+        esp_http_client_close(c);
       }
-      esp_http_client_close(c);
+      esp_http_client_cleanup(c);
+      if(!tryNext)break;
+      if(saw5xx)waitAbortable(250);
     }
-    esp_http_client_cleanup(c);
-    if(!tryNext)break;
+    if(!ok&&!fatal&&saw5xx&&pass==0)waitAbortable(900);
+    else break;
   }
   free(reqBuf);
   if(!ok)return err;
@@ -228,66 +256,79 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
           "gemini-2.5-flash-preview-tts"
         };
         constexpr int ttsCount=int(sizeof(ttsModels)/sizeof(ttsModels[0]));
+        if(deadTtsMask==((1u<<ttsCount)-1u))deadTtsMask=0;
         bool ttsDone=false;
-        for(int attempt=0;attempt<ttsCount&&!ttsDone&&!cancelReq.load();attempt++){
-          int idx=(geminiTtsIdx+attempt)%ttsCount;
-          char turl[160];
-          snprintf(turl,sizeof turl,
-            "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent",ttsModels[idx]);
-          esp_http_client_config_t tcfg={};
-          tcfg.url=turl;
-          tcfg.crt_bundle_attach=esp_crt_bundle_attach;
-          tcfg.timeout_ms=24000;
-          tcfg.buffer_size=4096;
-          tcfg.buffer_size_tx=2048;
-          tcfg.method=HTTP_METHOD_POST;
-          auto tc=esp_http_client_init(&tcfg);
-          if(!tc)break;
-          esp_http_client_set_header(tc,"Content-Type","application/json");
-          esp_http_client_set_header(tc,"x-goog-api-key",job.ai.token);
-          bool tryNext=false;
-          if(esp_http_client_open(tc,reqLen)==ESP_OK){
-            if(writeAll(tc,ttsReq,size_t(reqLen))){
-              esp_http_client_fetch_headers(tc);
-              int ttsStatus=esp_http_client_get_status_code(tc);
-              Serial.printf("Gemini TTS [%s] HTTP %d\n",ttsModels[idx],ttsStatus);
-              if(ttsStatus==404){
-                snprintf(ttsNote,sizeof ttsNote,"Giọng đọc Gemini không khả dụng (HTTP 404)");
-                tryNext=true;
-              }else if(ttsStatus==429){
-                strlcpy(ttsNote,"Giọng đọc Gemini hết lượt miễn phí hôm nay",sizeof ttsNote);
-                tryNext=true;
-              }else if(ttsStatus!=200){
-                snprintf(ttsNote,sizeof ttsNote,"Giọng đọc Gemini lỗi (HTTP %d)",ttsStatus);
-              }else{
-                constexpr size_t ttsCap=1400*1024;
-                char *ttsBuf=(char*)ps_malloc(ttsCap);
-                if(ttsBuf){
-                  readUpTo(tc,ttsBuf,ttsCap);
-                  const char *base=strstr(ttsBuf,"\"inlineData\"");
-                  const char *dp=strstr(base?base:ttsBuf,"\"data\"");
-                  if(dp)dp=strchr(dp+6,'"');
-                  if(dp){
-                    const char *start=dp+1;
-                    const char *end=strchr(start,'"');
-                    if(end&&end>start){
-                      uint8_t *raw=reinterpret_cast<uint8_t*>(ttsBuf);
-                      size_t rawBytes=Bin::base64Decode(start,size_t(end-start),raw,ttsCap);
-                      size_t pcmOff=0,pcmBytes=0;uint32_t rate=24000;
-                      if(Bin::extractPcmAudio(raw,rawBytes,pcmOff,pcmBytes,rate)&&pcmBytes>=600){
-                        ttsNote[0]=0;geminiTtsIdx=idx;ttsDone=true;
-                        playPcm(reinterpret_cast<const int16_t*>(raw+pcmOff),pcmBytes/2,rate);
-                      }else strlcpy(ttsNote,"Gemini không trả âm thanh hợp lệ",sizeof ttsNote);
+        for(int pass=0;pass<2&&!ttsDone&&!cancelReq.load();pass++){
+          bool saw5xx=false, fatal=false;
+          for(int attempt=0;attempt<ttsCount&&!ttsDone&&!fatal&&!cancelReq.load();attempt++){
+            int idx=(geminiTtsIdx+attempt)%ttsCount;
+            if(deadTtsMask&(1u<<idx))continue;
+            char turl[160];
+            snprintf(turl,sizeof turl,
+              "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent",ttsModels[idx]);
+            esp_http_client_config_t tcfg={};
+            tcfg.url=turl;
+            tcfg.crt_bundle_attach=esp_crt_bundle_attach;
+            tcfg.timeout_ms=22000;
+            tcfg.buffer_size=4096;
+            tcfg.buffer_size_tx=2048;
+            tcfg.method=HTTP_METHOD_POST;
+            auto tc=esp_http_client_init(&tcfg);
+            if(!tc){fatal=true;break;}
+            esp_http_client_set_header(tc,"Content-Type","application/json");
+            esp_http_client_set_header(tc,"x-goog-api-key",job.ai.token);
+            bool tryNext=false;
+            if(esp_http_client_open(tc,reqLen)==ESP_OK){
+              if(writeAll(tc,ttsReq,size_t(reqLen))){
+                esp_http_client_fetch_headers(tc);
+                int ttsStatus=esp_http_client_get_status_code(tc);
+                Serial.printf("Gemini TTS [%s] HTTP %d\n",ttsModels[idx],ttsStatus);
+                if(ttsStatus==404){
+                  deadTtsMask|=(1u<<idx);
+                  snprintf(ttsNote,sizeof ttsNote,"Giọng đọc Gemini không khả dụng (HTTP 404)");
+                  tryNext=true;
+                }else if(ttsStatus==429){
+                  strlcpy(ttsNote,"Giọng đọc Gemini hết lượt miễn phí hôm nay",sizeof ttsNote);
+                  tryNext=true;
+                }else if(ttsStatus==500||ttsStatus==502||ttsStatus==503||ttsStatus==504){
+                  snprintf(ttsNote,sizeof ttsNote,"Giọng đọc Gemini quá tải (HTTP %d)",ttsStatus);
+                  saw5xx=true;tryNext=true;
+                }else if(ttsStatus!=200){
+                  snprintf(ttsNote,sizeof ttsNote,"Giọng đọc Gemini lỗi (HTTP %d)",ttsStatus);
+                  fatal=true;
+                }else{
+                  constexpr size_t ttsCap=1400*1024;
+                  char *ttsBuf=(char*)ps_malloc(ttsCap);
+                  if(ttsBuf){
+                    readUpTo(tc,ttsBuf,ttsCap);
+                    const char *base=strstr(ttsBuf,"\"inlineData\"");
+                    const char *dp=strstr(base?base:ttsBuf,"\"data\"");
+                    if(dp)dp=strchr(dp+6,'"');
+                    if(dp){
+                      const char *start=dp+1;
+                      const char *end=strchr(start,'"');
+                      if(end&&end>start){
+                        uint8_t *raw=reinterpret_cast<uint8_t*>(ttsBuf);
+                        size_t rawBytes=Bin::base64Decode(start,size_t(end-start),raw,ttsCap);
+                        size_t pcmOff=0,pcmBytes=0;uint32_t rate=24000;
+                        if(Bin::extractPcmAudio(raw,rawBytes,pcmOff,pcmBytes,rate)&&pcmBytes>=600){
+                          ttsNote[0]=0;geminiTtsIdx=idx;ttsDone=true;
+                          playPcm(reinterpret_cast<const int16_t*>(raw+pcmOff),pcmBytes/2,rate);
+                        }else strlcpy(ttsNote,"Gemini không trả âm thanh hợp lệ",sizeof ttsNote);
+                      }
                     }
+                    free(ttsBuf);
                   }
-                  free(ttsBuf);
                 }
               }
+              esp_http_client_close(tc);
             }
-            esp_http_client_close(tc);
+            esp_http_client_cleanup(tc);
+            if(!tryNext)break;
+            if(saw5xx)waitAbortable(250);
           }
-          esp_http_client_cleanup(tc);
-          if(!tryNext)break;
+          if(!ttsDone&&!fatal&&saw5xx&&pass==0)waitAbortable(900);
+          else break;
         }
       }
     }
