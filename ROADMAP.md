@@ -8,8 +8,8 @@ Mỗi giai đoạn là một bản firmware chạy độc lập, thử trên bo 
 | v1.1 | Bin có khuôn mặt và biểu cảm | Đã hoàn thành (1.1.3) |
 | v1.2 | Đồng hồ thông minh để bàn | Đã hoàn thành (1.2.0) |
 | v1.3 | Quản lý và cập nhật từ xa | Đã hoàn thành (1.3.2) |
-| v2.0 | Trợ lý giọng nói AI & tùy biến tính cách | Đang thử (2.0.0) |
-| v2.1 | Trí nhớ và tính cách | Chưa làm |
+| v2.0 | Trợ lý giọng nói AI & tùy biến tính cách | Đã có v2.0.5 |
+| v2.1 | Trò chuyện nhiều lượt, nhớ trong phiên | Chờ thử trên bo (2.1.0) |
 | v3.0 | Trợ lý máy tính | Chưa làm |
 | v3.1 | Trợ lý máy in 3D | Chưa làm |
 | v4.0 | Hệ sinh thái hoàn chỉnh | Chưa làm |
@@ -58,8 +58,21 @@ Mỗi giai đoạn là một bản firmware chạy độc lập, thử trên bo 
 - [x] Điều khiển tiện ích trên Bin bằng giọng nói (hẹn giờ, Pomodoro, báo thức, độ sáng, âm lượng, bảng màu, bố cục, chế độ đêm, nhắc uống nước/nghỉ mắt, thời tiết)
 - [ ] Thử trên bo thật: ngưỡng VAD micro ES8311, độ mượt streaming PCM loa và tốc độ phản hồi máy chủ AI
 
-## v2.1: Trí nhớ và tính cách
-Gọi "Bin ơi", ghi nhớ khi được cho phép, tùy chỉnh tính cách và giọng, chủ động chào theo giờ, phản ứng theo ngữ cảnh, quản lý và xóa ký ức.
+## v2.1 – Trò chuyện nhiều lượt
+
+- [x] Một lần chạm để bắt đầu, nghe lại sau khi phát xong, hết phiên khi im lặng 30 giây.
+- [x] Gemini trực tiếp nhận tối đa bốn lượt trước trong cùng phiên. Không ghi lịch sử vào flash.
+- [x] Kết thúc phiên khi có báo thức, hẹn giờ, Pomodoro hoặc mất Wi-Fi.
+- [ ] Đo độ trễ và thử thu giọng, tiếng vọng từ loa sau, tiếng ồn và khả năng hỏi tiếp trên thiết bị thật.
+
+### Dự kiến sau khi thử v2.1
+
+- **v2.2** — Thử tích hợp Xiaozhi với kích hoạt tài khoản, âm thanh Opus qua WebSocket. Kiểm tra khả năng sử dụng dịch vụ với bo và tài khoản trước khi quyết định chuyển.
+- **v2.3** — Thử đánh thức bằng giọng nói, đánh giá khả năng nhận cụm “Bin ơi”.
+- **v2.4** — Thử khử tiếng vọng và ngắt lời khi loa đang phát.
+- **v2.5** — Xem xét MCP cho các tiện ích điều khiển thiết bị.
+
+Các ý tưởng nhớ dài hạn theo lựa chọn của người dùng, quản lý và xóa ký ức, chào theo giờ sẽ được đánh giá riêng.
 
 ## v3.0: Trợ lý máy tính
 CPU, GPU, RAM, nhiệt độ; âm lượng, nhạc, thông báo; phần mềm đi kèm trên Windows.
