@@ -302,8 +302,9 @@ int main(){
     std::vector<char> san(maxPersonaBytes+1);
     size_t sanLen=sanitizePersona(longRole.c_str(),san.data(),san.size());
     assert(sanLen>5000&&sanLen<=maxPersonaBytes&&strchr(san.data(),'\n')!=nullptr);
-    char tiny[6]{};
-    assert(sanitizePersona("Đà Nẵng",tiny,sizeof tiny)==4&&!strcmp(tiny,"Đà"));
+    char tiny5[5]{},tiny4[4]{};
+    assert(sanitizePersona("Đà Nẵng",tiny5,sizeof tiny5)==4&&!strcmp(tiny5,"Đà"));
+    assert(sanitizePersona("Đà Nẵng",tiny4,sizeof tiny4)==2&&!strcmp(tiny4,"Đ"));
     std::vector<char> sys(sanLen+1536);
     buildPersonaPrompt(ai,san.data(),"Gio 11:00",sys.data(),sys.size());
     assert(strstr(sys.data(),"Lầy lội vui vẻ")!=nullptr&&strstr(sys.data(),"Gio 11:00")!=nullptr);

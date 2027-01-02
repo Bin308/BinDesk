@@ -362,11 +362,12 @@ inline size_t sanitizePersona(const char *src,char *dst,size_t cap){
     if(c=='\r')continue;
     if(c>=32||c=='\n'||c=='\t')dst[o++]=char(c);
   }
-  while(o>0&&(uint8_t(dst[o-1])&0xC0)==0x80)o--;
   if(o>0&&(uint8_t(dst[o-1])&0x80)){
-    unsigned char lead=uint8_t(dst[o-1]);
-    size_t need=(lead&0xE0)==0xC0?2:(lead&0xF0)==0xE0?3:4;
-    if(need>1)o--;
+    size_t start=o-1;
+    while(start>0&&(uint8_t(dst[start])&0xC0)==0x80)start--;
+    unsigned char lead=uint8_t(dst[start]);
+    size_t need=(lead&0xE0)==0xC0?2:(lead&0xF0)==0xE0?3:(lead&0xF8)==0xF0?4:1;
+    if((lead&0xC0)==0x80||o-start<need)o=start;
   }
   dst[o]=0;
   return o;
