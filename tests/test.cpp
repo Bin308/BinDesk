@@ -81,11 +81,20 @@ static void testConversation(){
     assert(!gate.heard&&gate.used<=6400&&gate.uploadSamples()==0);
   }
   assert(!gate.expired(29999)&&gate.expired(30000));
-  // Soft desk-distance speech (AC peak ~180..260 after DC removal) must trigger reliably
+  // Quiet enclosed mic speech (AC peak ~65..85) and noisy room speech must both trigger reliably
   gate={};
-  for(int i=0;i<30;i++)assert(!feed(15));
-  for(int i=0;i<6;i++)assert(!feed(i%2?240:180));
+  for(int i=0;i<30;i++)assert(!feed(6));
+  for(int i=0;i<4;i++)assert(!feed(i%2?85:65));
   assert(gate.heard&&gate.uploadSamples()>0);
+  gate={};
+  for(int i=0;i<80;i++)assert(!feed(180));
+  for(int i=0;i<4;i++)assert(!feed(i%2?480:410));
+  assert(gate.heard&&gate.uploadSamples()>0);
+  // Manual forceStart triggers capture even during silence
+  gate={};
+  assert(!feed(0)&&!gate.heard);
+  gate.forceStart();
+  assert(!feed(0)&&gate.heard&&gate.uploadSamples()>0);
   gate={};
   for(int i=0;i<1480;i++)assert(!feed(20));
   for(int i=0;i<6;i++)assert(!feed(i%2?1200:800));

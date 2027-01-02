@@ -6,12 +6,13 @@ namespace Bin {
 // speaks. The 30 s idle budget is wall time, independent of the 8 s WAV cap.
 struct VoiceGate {
   static constexpr unsigned frame=320, maxSamples=16000*8, timeoutMs=30000;
-  static constexpr unsigned onsetMs=100, endMs=700;
+  static constexpr unsigned onsetMs=60, endMs=700;
   unsigned used=0, loudMs=0, quietMs=0, frames=0;
-  bool heard=false;
-  int floor=25, peak=0, maxPeak=0, low=32768, high=0;
+  bool heard=false, manual=false;
+  int floor=12, peak=0, maxPeak=0, lastEnergy=0, low=32768, high=0;
 
   bool expired(uint32_t elapsedMs) const { return !heard && elapsedMs>=timeoutMs; }
+  void forceStart(){ heard=true; manual=true; quietMs=0; }
   // Accept one complete stereo DMA block. Return true when the WAV is ready.
   bool push(const int16_t *raw,int16_t *pcm){
     if(used>=maxSamples)return true;
@@ -37,12 +38,13 @@ struct VoiceGate {
     used+=frame;
     ++frames;
     energy/=int(frame);
-    // Calibrated for DC-removed ES8311 analog mic levels at desk distance (40-100 cm).
+    lastEnergy=energy;
+    // Calibrated for both quiet enclosed mics and noisy rooms on ES8311.
     // Hysteresis keeps quieter syllables after onset; steady hum/fan adapts floor.
-    int pOn=floor*4+80, pHold=floor*3+40;
-    int eOn=floor*2+20, eHold=floor+floor/2+12;
-    int needPeak=heard?(pHold>95?pHold:95):(pOn>140?pOn:140);
-    int needEnergy=heard?(eHold>22?eHold:22):(eOn>32?eOn:32);
+    int pOn=floor*2+45, pHold=floor+floor/2+30;
+    int eOn=floor+floor/2+12, eHold=floor+floor/4+8;
+    int needPeak=heard?(pHold>45?pHold:45):(pOn>65?pOn:65);
+    int needEnergy=heard?(eHold>14?eHold:14):(eOn>20?eOn:20);
     bool loud=peak>=needPeak && energy>=needEnergy;
     if(loud){
       quietMs=0;
@@ -50,8 +52,8 @@ struct VoiceGate {
         loudMs+=20;
         if(energy<low)low=energy;
         if(energy>high)high=energy;
-        bool modulated=high*100>=low*108;
-        bool veryLoud=peak>=4000 && energy>=floor*8+400;
+        bool modulated=high*100>=low*103;
+        bool veryLoud=peak>=3000 && energy>=floor*5+250;
         if(loudMs>=onsetMs && (modulated||veryLoud))heard=true;
         if(!heard&&loudMs>=360){
           floor=(floor+energy)/2;
@@ -65,10 +67,11 @@ struct VoiceGate {
       loudMs=0;low=32768;high=0;
       int w=frames<=20?7:15;
       floor=(floor*w+energy)/(w+1);
-      if(floor<12)floor=12;
+      if(floor<4)floor=4;
       if(floor>1800)floor=1800;
     }
-    return used==maxSamples || quietMs>=endMs;
+    if(manual&&used<16000*2)return false;
+    return used==maxSamples || quietMs>=(manual?1000:endMs);
   }
   unsigned uploadSamples() const {
     if(!heard)return 0;

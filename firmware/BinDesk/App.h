@@ -325,7 +325,7 @@ void swipe(int dir){
 void listenTurn(){
   if(!conversation.running||ui.page!=Page::Voice||Voice::active())return;
   char ctx[192];buildAiContext(ctx,sizeof ctx);
-  ui.voiceLevel=0;ui.voiceSec=30;ui.voiceTick=0;ui.voiceDetected=false;
+  ui.voiceLevel=0;ui.voiceEnergy=0;ui.voiceFloor=0;ui.voiceSec=30;ui.voiceTick=0;ui.voiceDetected=false;
   ui.pose=Bin::Pose();paint=true;
   if(!ui.online||!Sound::begin()||!Voice::start(ui.ai,customPrompt,ctx,conversation)){
     const char *why=!ui.online?"Cần kết nối Wi-Fi":
@@ -365,7 +365,10 @@ void tap(int x,int y){
     if(y>=245){
       if(ui.voiceMode==1){
         if(x<235)home();
-        else if(ui.voiceDetected&&Voice::state.load()==Voice::State::Listening)Voice::stopEarly();
+        else if(Voice::state.load()==Voice::State::Listening){
+          if(ui.voiceDetected)Voice::stopEarly();
+          else Voice::forceListen();
+        }
       }else if(ui.voiceMode==2){
         home();
       }else if(ui.voiceMode==3){
@@ -871,6 +874,8 @@ void tick(){
     if(mode==1&&now>=nextVoiceAnim){
       nextVoiceAnim=now+75;ui.voiceTick++;
       ui.voiceLevel=Voice::micLevel.load();
+      ui.voiceEnergy=Voice::micEnergy.load();
+      ui.voiceFloor=Voice::micFloor.load();
       int span=Voice::recMs.load();
       ui.voiceDetected=span>0;
       ui.voiceSec=span>0?(span+500)/1000:max(0,30+span/1000);

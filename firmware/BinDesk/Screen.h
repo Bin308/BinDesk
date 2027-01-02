@@ -42,7 +42,7 @@ struct Ui {
   bool online=false,apOpen=false,web=false,touchOk=false,nvs=false,codec=false,flipped=false,paired=false,
        voiceDetected=false,nightActive=false,alertIsAlarm=false,weatherBusy=false,weatherFailed=false;
   int wifiCount=0,brightness=65,step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0,shift=0,toolTab=0,
-      voiceMode=0,voiceLevel=0,voiceSec=0,voiceTick=0;
+      voiceMode=0,voiceLevel=0,voiceEnergy=0,voiceFloor=0,voiceSec=0,voiceTick=0;
   Pose pose;
   Expr noticeFace=Expr::Neutral, alertFace=Expr::Happy;
   DeskSettings desk{};
@@ -424,11 +424,15 @@ struct Ui {
               g.box(164+i*24,186-h/2,12,h,6,i==3?pink:ice);
             }
           }
-          snprintf(b,sizeof b,voiceDetected?"Đang nghe... %d / 8 giây":"Mời nói · Còn %d giây",voiceSec);
-          txt(240,224,b,font18,ice);
+          if(voiceDetected){
+            snprintf(b,sizeof b,"Đang nghe... %d / 8 giây",voiceSec);
+            txt(240,224,b,font18,ice);
+          }else{
+            snprintf(b,sizeof b,"Mời nói (%ds) · Âm %d / Nền %d",voiceSec,voiceEnergy,voiceFloor);
+            txt(240,224,b,font15,ice);
+          }
           button(16,252,212,"Kết thúc");
-          if(voiceDetected)button(242,252,222,"Gửi ngay",true);
-          else txt(351,279,"Tự gửi khi nói xong",font15,muted);
+          button(242,252,222,voiceDetected?"Gửi ngay":"Thu ngay",true);
         }else if(voiceMode==2){
           txt(240,182,"Bin đang suy nghĩ...",font22,lavender);
           for(int i=0;i<3;i++)g.dot(216+i*24,218,(voiceTick%3==i)?7:4,(voiceTick%3==i)?ice:lightPanel);

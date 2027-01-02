@@ -17,11 +17,11 @@
 namespace Voice {
 enum class State : uint8_t { Idle, Listening, Thinking, Speaking, Done, Failed, Ended };
 std::atomic<State> state{State::Idle};
-std::atomic<bool> stopReq{false}, cancelReq{false}, cmdPending{false};
+std::atomic<bool> stopReq{false}, cancelReq{false}, forceReq{false}, cmdPending{false};
 // The UI can ring an alarm while a cancelled HTTPS request winds down.
 // Publish audio ownership before checking cancellation on the worker.
 std::atomic<bool> audioBusy{false};
-std::atomic<int> micLevel{0}, speakLevel{0}, recMs{0};
+std::atomic<int> micLevel{0}, micEnergy{0}, micFloor{0}, speakLevel{0}, recMs{0};
 std::atomic<uint8_t> replyExpr{0};
 char userText[257]{}, replyText[513]{}, cmdText[257]{}, error[96]{}, ttsNote[72]{}, errDetail[96]{};
 
@@ -385,10 +385,13 @@ inline void voiceTask(void *arg){
       delay(2);continue;
     }
     misses=0;
+    if(forceReq.exchange(false)&&!gate.heard)gate.forceStart();
     bool finished=gate.push(raw,pcm);
     // Negative values count idle time, positive values count captured audio.
     recMs=gate.heard?int(gate.used/16):-int(elapsed);
     micLevel=min(100,int(24*log10f(1.f+gate.peak)));
+    micEnergy=gate.lastEnergy;
+    micFloor=gate.floor;
     if(finished)break;
   }
   audioBusy=false;micLevel=0;
@@ -574,8 +577,8 @@ inline bool start(const Bin::AiSettings &ai,const char *longCustom,const char *c
     memcpy(job->longPrompt,longCustom,n);job->longPrompt[n]=0;
   }
   strlcpy(job->context,context?context:"",sizeof job->context);
-  stopReq=false;cancelReq=false;cmdPending=false;
-  micLevel=0;speakLevel=0;recMs=0;
+  stopReq=false;cancelReq=false;forceReq=false;cmdPending=false;
+  micLevel=0;micEnergy=0;micFloor=0;speakLevel=0;recMs=0;
   userText[0]=replyText[0]=cmdText[0]=error[0]=ttsNote[0]=0;
   audioBusy=true;
   state=State::Listening;
@@ -584,6 +587,9 @@ inline bool start(const Bin::AiSettings &ai,const char *longCustom,const char *c
     state=State::Failed;return false;
   }
   return true;
+}
+inline void forceListen(){
+  if(state.load()==State::Listening)forceReq=true;
 }
 inline void stopEarly(){
   State st=state.load();
@@ -596,8 +602,9 @@ inline bool active(){
 }
 inline void reset(){
   if(!active()){
-    cancelReq=false;stopReq=false;
+    cancelReq=false;stopReq=false;forceReq=false;
     state=State::Idle;error[0]=0;ttsNote[0]=0;cmdPending=false;
+    micEnergy=0;micFloor=0;
     memset(userText,0,sizeof userText);memset(replyText,0,sizeof replyText);
     memset(cmdText,0,sizeof cmdText);
   }
