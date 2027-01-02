@@ -386,7 +386,7 @@ void listenTurn(){
   ui.voiceLevel=0;ui.voiceEnergy=0;ui.voiceFloor=0;ui.voiceSec=30;ui.voiceTick=0;ui.voiceDetected=false;
   ui.pose=Bin::Pose();paint=true;
   bool startedOk=ui.online&&!ui.aiPrefs.micMute&&Sound::begin()&&
-    Voice::start(ui.ai,ui.aiPrefs,customPrompt,memPrompt,ctx,conversation);
+    Voice::start(ui.ai,ui.aiPrefs,customPrompt,memPrompt,ctx,conversation,saved.ssid);
   free(memPrompt);
   if(!startedOk){
     const char *why=!ui.online?"Cần kết nối Wi-Fi":
@@ -396,9 +396,9 @@ void listenTurn(){
     conversation.close();Sound::stop();
     ui.voiceMode=5;ui.pose.expr=Expr::Sad;return;
   }
-  bool isLive=!strcmp(ui.ai.url,"gemini-live");
-  ui.voiceMode=isLive?2:1;
-  ui.pose.expr=isLive?Expr::Thinking:Expr::Listening;
+  bool isStream=!strcmp(ui.ai.url,"gemini-live")||!strcmp(ui.ai.url,"xiaozhi");
+  ui.voiceMode=isStream?2:1;
+  ui.pose.expr=isStream?Expr::Thinking:Expr::Listening;
 }
 void openVoice(){
   if(!ui.online){notify("Cần kết nối Wi-Fi","Mở Cài đặt > Wi-Fi để nối mạng",4);return;}

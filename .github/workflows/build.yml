@@ -28,6 +28,10 @@ jobs:
           python -m pip install 'cryptography>=44,<51' 'playwright>=1.50,<2'
           arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core install esp32:esp32@3.2.0 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          LIB_DIR="$(arduino-cli config get directories.user)/libraries"
+          mkdir -p "$LIB_DIR"
+          git clone https://github.com/pschatzmann/arduino-libopus.git "$LIB_DIR/libopus"
+          git -C "$LIB_DIR/libopus" checkout bae0f8570b03071d0101445059e7178bed8bd144
           node tests/relay.mjs
           python tests/server_test.py
       - name: Build and validate

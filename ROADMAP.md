@@ -11,7 +11,8 @@ Mỗi giai đoạn là một bản firmware chạy độc lập, thử trên bo 
 | v2.0 | Trợ lý giọng nói AI & tùy biến tính cách | Đã hoàn thành (2.0.5) |
 | v2.1 | Trò chuyện nhiều lượt, nhớ trong phiên | Đã hoàn thành (2.1.2) |
 | v2.2 | Gemini Live thời gian thực (WebSocket PCM) | Đã hoàn thành (2.2.3) |
-| v2.3 | Trí nhớ dài hạn, chào theo giờ, biểu cảm ngữ cảnh & riêng tư micro | Đã có v2.3.0 |
+| v2.3 | Trí nhớ dài hạn, chào theo giờ, biểu cảm ngữ cảnh & riêng tư micro | Đã hoàn thành (2.3.0) |
+| v2.4 | Xiaozhi Cloud (WebSocket + Opus + mã kích hoạt + MCP) | Đã có v2.4.0 |
 | v3.0 | Trợ lý máy tính | Chưa làm |
 | v3.1 | Trợ lý máy in 3D | Chưa làm |
 | v4.0 | Hệ sinh thái hoàn chỉnh | Chưa làm |

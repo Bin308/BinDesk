@@ -1,5 +1,6 @@
 #include "../firmware/BinDesk/Conversation.h"
 #include "../firmware/BinDesk/GeminiLive.h"
+#include "../firmware/BinDesk/Xiaozhi.h"
 #include "../firmware/BinDesk/Memory.h"
 #include "../firmware/BinDesk/Screen.h"
 #include "../firmware/BinDesk/Package.h"
@@ -273,7 +274,59 @@ static void testMemoryAndPrefs(){
   assert(!gLow.heard);
   puts("Memory, AiPrefs, greetings, contextual expressions and mic sensitivity passed.");
 }
+static void testXiaozhi(){
+  using namespace Bin::Xiaozhi;
+  // 1. MAC & deterministic UUID + URL parser
+  char mac[18]{}, uuid[37]{};
+  formatMac(0x0000112233445566ULL,mac);
+  formatUuid(0x0000112233445566ULL,uuid);
+  assert(!strcmp(mac,"66:55:44:33:22:11")&&strlen(uuid)==36&&uuid[14]=='4');
+  bool tls=false;int port=0;char host[64]{}, path[64]{};
+  assert(parseWsUrl("wss://api.tenclass.net/xiaozhi/v1/",tls,host,sizeof host,port,path,sizeof path)
+         &&tls&&port==443&&!strcmp(host,"api.tenclass.net")&&!strcmp(path,"/xiaozhi/v1/"));
+  assert(parseWsUrl("ws://192.168.1.25:8000/xiaozhi/v1/",tls,host,sizeof host,port,path,sizeof path)
+         &&!tls&&port==8000&&!strcmp(host,"192.168.1.25")&&!strcmp(path,"/xiaozhi/v1/"));
+  assert(!parseWsUrl("https://bad",tls,host,sizeof host,port,path,sizeof path));
+
+  // 2. OTA activation code & websocket config parsing
+  OtaInfo ota;
+  assert(parseOtaReply("{\"activation\":{\"code\":\"654321\",\"message\":\"Bind device\"}}",ota)
+         &&ota.hasActivation&&!strcmp(ota.code,"654321")&&!ota.hasWebsocket);
+  assert(parseOtaReply("{\"websocket\":{\"url\":\"wss://api.tenclass.net/xiaozhi/v1/\",\"token\":\"tok99\",\"version\":3}}",ota)
+         &&!ota.hasActivation&&ota.hasWebsocket&&!strcmp(ota.wsToken,"tok99")&&ota.wsVersion==3);
+
+  // 3. BinaryProtocol v1/v2/v3 Opus frame pack & unpack
+  const uint8_t sampleOpus[5]={0xAA,0xBB,0xCC,0xDD,0xEE};
+  uint8_t wire[32]{};
+  const uint8_t *outPtr=nullptr;size_t outLen=0;
+  for(int ver:{1,2,3}){
+    size_t wlen=packAudioFrame(ver,sampleOpus,sizeof sampleOpus,wire,sizeof wire);
+    assert(wlen>0&&unpackAudioFrame(ver,wire,wlen,outPtr,outLen)&&outLen==5&&!memcmp(outPtr,sampleOpus,5));
+  }
+
+  // 4. Server JSON messages (hello, stt, llm emotion, tts, mcp) + JSON-RPC 2.0 MCP replies
+  ServerMsg m;
+  parseServerMsg("{\"type\":\"hello\",\"transport\":\"websocket\",\"session_id\":\"s-42\",\"audio_params\":{\"sample_rate\":16000}}",m);
+  assert(m.type==MsgType::Hello&&!strcmp(m.sessionId,"s-42")&&m.sampleRate==16000);
+  parseServerMsg("{\"type\":\"llm\",\"emotion\":\"loving\"}",m);
+  assert(m.type==MsgType::Llm&&mapEmotion(m.emotion)==Expr::Love);
+  parseServerMsg("{\"type\":\"tts\",\"state\":\"sentence_start\",\"text\":\"Xin chào sếp!\"}",m);
+  assert(m.type==MsgType::Tts&&!strcmp(m.state,"sentence_start")&&!strcmp(m.text,"Xin chào sếp!"));
+  parseServerMsg("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"self.bin.command\",\"arguments\":{\"cmd\":\"alarm:on:07:00\"}}}}",m);
+  assert(m.type==MsgType::Mcp&&m.mcpHasId&&m.mcpId==7&&!strcmp(m.mcpCmd,"alarm:on:07:00"));
+  char reply[1024]{};
+  assert(buildMcpReply("s-42",m,true,true,reply,sizeof reply)>0&&strstr(reply,"\"id\":7")&&strstr(reply,"\"isError\":false"));
+  parseServerMsg("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}}",m);
+  assert(buildMcpReply("s-42",m,true,true,reply,sizeof reply)>0&&strstr(reply,"self.bin.command"));
+
+  // 5. AiSettings accepts "xiaozhi" with no API key required
+  AiSettings ai;
+  char xzPatch[]="xiaozhi\t\t\t\t";
+  assert(patchAi(xzPatch,ai)&&isXiaozhiUrl(ai.url)&&aiConfigured(ai));
+  puts("Xiaozhi: MAC/UUID, WS URL, OTA activation, BinaryProtocol v1-v3, emotions and MCP passed.");
+}
 int main(){
+  testXiaozhi();
   testMemoryAndPrefs();
   testGeminiLive();
   testConversation();

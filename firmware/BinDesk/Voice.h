@@ -4,6 +4,8 @@
 #include <esp_http_client.h>
 #include <esp_crt_bundle.h>
 #include <esp_psram.h>
+#include <esp_mac.h>
+#include <opus.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <atomic>
@@ -16,6 +18,7 @@
 #include "Conversation.h"
 #include "Memory.h"
 #include "LiveClient.h"
+#include "Xiaozhi.h"
 namespace Voice {
 enum class State : uint8_t { Idle, Listening, Thinking, Speaking, Done, Failed, Ended };
 std::atomic<State> state{State::Idle};
@@ -30,6 +33,7 @@ char userText[257]{}, replyText[513]{}, cmdText[257]{}, error[96]{}, ttsNote[72]
 struct Job {
   Bin::AiSettings ai;
   char context[192];
+  char ssid[33];
   int volume=0;
   uint8_t micSens=1;
   bool memoryOn=false;
@@ -355,17 +359,19 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
   return nullptr;
 }
 
-// Lock-free PSRAM SPSC ring buffer (256 KB = ~5.3 s @ 24 kHz 16-bit mono PCM)
-// decouples WebSocket TLS/JSON reads from continuous ES8311 I2S DMA playback.
+// Lock-free PSRAM SPSC ring buffer (256 KB = ~5.3 s @ 24 kHz or ~8 s @ 16 kHz mono PCM)
+// decouples WebSocket TLS/JSON/Opus reads from continuous ES8311 I2S DMA playback.
 struct LiveAudioRing {
   static constexpr size_t cap=256*1024;
   static constexpr size_t mask=cap-1;
-  static constexpr size_t prebufBytes=14400; // 300 ms jitter cushion
   uint8_t *buf=nullptr;
+  uint32_t sampleRate=24000;
   std::atomic<size_t> head{0}, tail{0};
   std::atomic<bool> producerDone{false}, consumerDone{true}, stopNow{false};
 
-  void reset(){
+  size_t prebufBytes() const { return size_t(sampleRate)*2*30/100; } // 300 ms jitter cushion
+  void reset(uint32_t rate=24000){
+    sampleRate=(rate>=8000&&rate<=48000)?rate:24000;
     head.store(0,std::memory_order_relaxed);
     tail.store(0,std::memory_order_relaxed);
     producerDone.store(false,std::memory_order_relaxed);
@@ -403,9 +409,10 @@ struct LiveAudioRing {
 
 inline void livePlayTask(void *arg){
   auto *ring=static_cast<LiveAudioRing*>(arg);
+  size_t preBytes=ring->prebufBytes();
   // Pre-buffer 300 ms (or until short turn ends) so Wi-Fi/TLS jitter never starves I2S DMA.
   while(!cancelReq.load()&&!stopReq.load()&&!ring->stopNow.load()){
-    if(ring->avail()>=LiveAudioRing::prebufBytes||ring->producerDone.load())break;
+    if(ring->avail()>=preBytes||ring->producerDone.load())break;
     vTaskDelay(pdMS_TO_TICKS(5));
   }
   audioBusy=true;
@@ -417,20 +424,28 @@ inline void livePlayTask(void *arg){
   state=State::Speaking;
   digitalWrite(1,LOW);delay(15);
 
-  int16_t raw24[300]{}, blk[303]{}, out16[202]{}, stereo[404]{}, rem[3]{};
+  uint32_t rate=ring->sampleRate;
+  size_t readCapBytes=(rate<16000)?300:600; // <=150 samples for 8/12k, <=300 samples for 16/24/48k
+  int16_t rawIn[300]{}, blk[303]{}, out16[320]{}, stereo[640]{}, rem[3]{};
   size_t remCount=0;
   while(!cancelReq.load()&&!stopReq.load()&&!ring->stopNow.load()){
-    size_t got=ring->pop(reinterpret_cast<uint8_t*>(raw24),sizeof raw24);
+    size_t got=ring->pop(reinterpret_cast<uint8_t*>(rawIn),readCapBytes);
     if(got>=2){
-      size_t n24=got/2;
-      if(remCount)memcpy(blk,rem,remCount*sizeof(int16_t));
-      memcpy(blk+remCount,raw24,n24*sizeof(int16_t));
-      size_t total=remCount+n24;
-      size_t usable=(total/3)*3;
-      remCount=total-usable;
-      if(remCount)memcpy(rem,blk+usable,remCount*sizeof(int16_t));
-      if(!usable)continue;
-      size_t n16=Bin::resample24kTo16k(blk,usable,out16,202);
+      size_t nIn=got/2;
+      size_t n16=0;
+      if(rate==24000){
+        if(remCount)memcpy(blk,rem,remCount*sizeof(int16_t));
+        memcpy(blk+remCount,rawIn,nIn*sizeof(int16_t));
+        size_t total=remCount+nIn;
+        size_t usable=(total/3)*3;
+        remCount=total-usable;
+        if(remCount)memcpy(rem,blk+usable,remCount*sizeof(int16_t));
+        if(!usable)continue;
+        n16=Bin::resample24kTo16k(blk,usable,out16,320);
+      }else{
+        n16=Bin::resampleTo16k(rawIn,nIn,rate,out16,320);
+      }
+      if(!n16)continue;
       int peak=0;
       for(size_t i=0;i<n16;i++){
         int16_t v=Bin::softGain(out16[i]);
@@ -443,13 +458,12 @@ inline void livePlayTask(void *arg){
     }else if(ring->producerDone.load()){
       break;
     }else{
-      // Smooth silence frame during brief network hiccup prevents DMA pop/repeat.
       memset(stereo,0,320*sizeof(int16_t));
       speakLevel=0;
       size_t w=0;i2s_channel_write(Sound::stream.txChan(),stereo,320*sizeof(int16_t),&w,40);
     }
   }
-  memset(stereo,0,sizeof stereo);
+  memset(stereo,0,320*sizeof(int16_t));
   for(int i=0;i<3;i++){size_t w=0;i2s_channel_write(Sound::stream.txChan(),stereo,320*sizeof(int16_t),&w,60);}
   delay(45);digitalWrite(1,HIGH);
   speakLevel=0;audioBusy=false;
@@ -748,8 +762,365 @@ inline const char *runGeminiLive(const Job &job){
   return retErr;
 }
 
+// Persistent Xiaozhi Cloud (api.tenclass.net / self-hosted xiaozhi-esp32-server)
+// WebSocket + Opus 16kHz/60ms streaming voice session with activation code & MCP desk control.
+inline const char *runXiaozhi(const Job &job){
+  if(time(nullptr)<1735689600)return "Bin chưa đồng bộ giờ, thử lại sau vài giây";
+  uint64_t efuseMac=ESP.getEfuseMac();
+  char macStr[18]{}, uuidStr[37]{};
+  Bin::Xiaozhi::formatMac(efuseMac,macStr);
+  Bin::Xiaozhi::formatUuid(efuseMac,uuidStr);
+
+  // 1. Resolve WebSocket endpoint via Xiaozhi OTA (or direct ws:// / wss:// override in token).
+  Bin::Xiaozhi::OtaInfo ota{};
+  if(!strncmp(job.ai.token,"ws://",5)||!strncmp(job.ai.token,"wss://",6)){
+    ota.hasWebsocket=true;
+    strlcpy(ota.wsUrl,job.ai.token,sizeof ota.wsUrl);
+    ota.wsVersion=1;
+  }else{
+    const char *otaUrl=(!strncmp(job.ai.token,"http://",7)||!strncmp(job.ai.token,"https://",8))
+      ?job.ai.token:Bin::Xiaozhi::defaultOtaUrl;
+    char body[512]{};
+    size_t bodyLen=Bin::Xiaozhi::buildOtaBody(macStr,uuidStr,job.ssid,BIN_VERSION,body,sizeof body);
+    esp_http_client_config_t cfg={};
+    cfg.url=otaUrl;
+    if(!strncmp(otaUrl,"https://",8))cfg.crt_bundle_attach=esp_crt_bundle_attach;
+    cfg.timeout_ms=12000;
+    cfg.buffer_size=2048;
+    cfg.method=HTTP_METHOD_POST;
+    auto c=esp_http_client_init(&cfg);
+    if(!c)return "Không tạo được kết nối Xiaozhi OTA";
+    esp_http_client_set_header(c,"Content-Type","application/json");
+    esp_http_client_set_header(c,"Activation-Version","1");
+    esp_http_client_set_header(c,"Device-Id",macStr);
+    esp_http_client_set_header(c,"Client-Id",uuidStr);
+    esp_http_client_set_header(c,"Accept-Language","vi-VN");
+    esp_http_client_set_header(c,"User-Agent","BinDesk/" BIN_VERSION);
+    bool otaOk=false;
+    int status=0;
+    if(esp_http_client_open(c,int(bodyLen))==ESP_OK){
+      if(writeAll(c,body,bodyLen)){
+        esp_http_client_fetch_headers(c);
+        status=esp_http_client_get_status_code(c);
+        Serial.printf("Xiaozhi OTA HTTP %d\n",status);
+        if(status==200){
+          char *resp=(char*)ps_malloc(4096);
+          if(resp){
+            readUpTo(c,resp,4096);
+            otaOk=Bin::Xiaozhi::parseOtaReply(resp,ota);
+            free(resp);
+          }
+        }
+      }
+      esp_http_client_close(c);
+    }
+    esp_http_client_cleanup(c);
+    if(cancelReq.load())return nullptr;
+    if(!otaOk){
+      if(status)snprintf(errDetail,sizeof errDetail,"Xiaozhi OTA lỗi (HTTP %d)",status);
+      else snprintf(errDetail,sizeof errDetail,"Không kết nối được máy chủ Xiaozhi");
+      return errDetail;
+    }
+    if(ota.hasActivation){
+      snprintf(errDetail,sizeof errDetail,"Mã kích hoạt Xiaozhi: %s (nhập tại xiaozhi.me)",ota.code);
+      return errDetail;
+    }
+    if(!ota.hasWebsocket)return "Xiaozhi chưa trả địa chỉ WebSocket";
+  }
+
+  // 2. Connect WebSocket & perform Xiaozhi hello handshake.
+  bool useTls=true;int port=443;
+  char host[96]{}, path[160]{};
+  if(!Bin::Xiaozhi::parseWsUrl(ota.wsUrl,useTls,host,sizeof host,port,path,sizeof path))
+    return "Địa chỉ WebSocket Xiaozhi không hợp lệ";
+
+  char extraHdr[384]{};
+  int ehPos=0;
+  if(ota.wsToken[0]){
+    bool hasSpace=strchr(ota.wsToken,' ')!=nullptr;
+    ehPos+=snprintf(extraHdr+ehPos,sizeof(extraHdr)-size_t(ehPos),
+      "Authorization: %s%s\r\n",hasSpace?"":"Bearer ",ota.wsToken);
+  }
+  snprintf(extraHdr+ehPos,sizeof(extraHdr)-size_t(ehPos),
+    "Protocol-Version: %d\r\nDevice-Id: %s\r\nClient-Id: %s\r\n",
+    ota.wsVersion,macStr,uuidStr);
+
+  LiveWs::Client ws;
+  if(!ws.connect(host,port,path,cancelReq,useTls,extraHdr)){
+    if(ws.httpStatus)snprintf(errDetail,sizeof errDetail,"Xiaozhi WS từ chối (HTTP %d)",ws.httpStatus);
+    else snprintf(errDetail,sizeof errDetail,"Không kết nối được WebSocket Xiaozhi");
+    return errDetail;
+  }
+
+  char *jsonBuf=(char*)ps_malloc(2048);
+  int16_t *pcmIn=(int16_t*)ps_malloc(Bin::VoiceGate::maxSamples*sizeof(int16_t));
+  uint8_t *ringBuf=(uint8_t*)ps_malloc(LiveAudioRing::cap);
+  int16_t *decPcm=(int16_t*)ps_malloc(5760*sizeof(int16_t)); // max 120ms @ 48kHz
+  if(!jsonBuf||!pcmIn||!ringBuf||!decPcm){
+    free(jsonBuf);free(pcmIn);free(ringBuf);free(decPcm);
+    ws.close(false);
+    return "Thiếu PSRAM chạy Xiaozhi";
+  }
+
+  size_t hLen=Bin::Xiaozhi::buildHello(ota.wsVersion,jsonBuf,2048);
+  if(!hLen||!ws.sendText(jsonBuf,hLen,cancelReq)){
+    free(jsonBuf);free(pcmIn);free(ringBuf);free(decPcm);
+    ws.close(false);
+    return "Gửi chào Xiaozhi thất bại";
+  }
+
+  char sessionId[64]{};
+  uint32_t srvRate=24000;
+  bool helloOk=false;
+  uint64_t helloEnd=esp_timer_get_time()+8000ULL*1000ULL;
+  Bin::Live::WsMessage msg;
+  Bin::Xiaozhi::ServerMsg sm;
+  while(!cancelReq.load()&&esp_timer_get_time()<helloEnd){
+    int pr=ws.poll(msg,cancelReq);
+    if(pr<0)break;
+    if(pr==0){vTaskDelay(pdMS_TO_TICKS(10));continue;}
+    if(msg.opcode==Bin::Live::OP_TEXT){
+      Bin::Xiaozhi::parseServerMsg(reinterpret_cast<const char*>(msg.data),sm);
+      if(sm.type==Bin::Xiaozhi::MsgType::Hello){
+        strlcpy(sessionId,sm.sessionId,sizeof sessionId);
+        srvRate=uint32_t(sm.sampleRate);
+        helloOk=true;
+        Serial.printf("Xiaozhi ready: session=%s rate=%u ver=%d\n",sessionId,unsigned(srvRate),ota.wsVersion);
+        break;
+      }
+    }
+  }
+  if(!helloOk){
+    free(jsonBuf);free(pcmIn);free(ringBuf);free(decPcm);
+    ws.close(false);
+    return cancelReq.load()?nullptr:"Xiaozhi không phản hồi hello";
+  }
+
+  // 3. Initialize Opus 16 kHz VOIP encoder and server-rate decoder.
+  int encErr=0, decErr=0;
+  OpusEncoder *enc=opus_encoder_create(16000,1,OPUS_APPLICATION_VOIP,&encErr);
+  OpusDecoder *dec=opus_decoder_create(int(srvRate),1,&decErr);
+  if(!enc||!dec||encErr!=OPUS_OK||decErr!=OPUS_OK){
+    if(enc)opus_encoder_destroy(enc);
+    if(dec)opus_decoder_destroy(dec);
+    free(jsonBuf);free(pcmIn);free(ringBuf);free(decPcm);
+    ws.close(false);
+    return "Lỗi khởi tạo bộ giải mã Opus";
+  }
+  opus_encoder_ctl(enc,OPUS_SET_BITRATE(24000));
+  opus_encoder_ctl(enc,OPUS_SET_COMPLEXITY(3));
+  opus_encoder_ctl(enc,OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
+
+  LiveAudioRing ring;
+  ring.buf=ringBuf;
+  int16_t raw[Bin::VoiceGate::frame*2]{};
+  uint8_t opusPkt[512]{}, wirePkt[540]{};
+  const char *retErr=nullptr;
+  bool sessionAlive=true;
+
+  auto handleMcp=[&](const Bin::Xiaozhi::ServerMsg &m){
+    bool ok=false;
+    if(!strcmp(m.mcpMethod,"tools/call")){
+      Bin::VoiceAction va;
+      ok=Bin::parseVoiceCommand(m.mcpCmd,va);
+      if(ok){strlcpy(cmdText,m.mcpCmd,sizeof cmdText);cmdPending=true;}
+    }
+    size_t rLen=Bin::Xiaozhi::buildMcpReply(sessionId,m,ok,job.memoryOn,jsonBuf,2048);
+    if(rLen)ws.sendText(jsonBuf,rLen,cancelReq);
+  };
+
+  while(sessionAlive&&!cancelReq.load()){
+    // Phase A: Listen via ES8311 mic, encode 60 ms (960 samples) Opus packets & stream up.
+    stopReq=false;forceReq=false;
+    recMs=0;micLevel=0;micEnergy=0;micFloor=0;
+    audioBusy=true;
+    if(cancelReq.load()||!Sound::active){audioBusy=false;break;}
+    state=State::Listening;
+    for(int i=0;i<16&&!cancelReq.load();i++){
+      size_t n=0;
+      i2s_channel_read(Sound::stream.rxChan(),raw,sizeof raw,&n,0);
+      if(!n)break;
+    }
+
+    Bin::VoiceGate gate;
+    gate.sens=job.micSens;
+    size_t sentSamples=0;
+    uint64_t began=esp_timer_get_time();
+    int misses=0, pollDiv=0;
+    bool idleExit=false, listenSent=false;
+    userText[0]=0;
+
+    while(!stopReq.load()&&!cancelReq.load()){
+      uint32_t elapsed=uint32_t((esp_timer_get_time()-began)/1000);
+      if(gate.expired(elapsed)){idleExit=true;break;}
+      size_t bytes=0;
+      if(i2s_channel_read(Sound::stream.rxChan(),raw,sizeof raw,&bytes,60)!=ESP_OK||bytes!=sizeof raw){
+        if(++misses>=10){retErr="Không đọc được micro";sessionAlive=false;break;}
+        delay(2);continue;
+      }
+      misses=0;
+      if(forceReq.exchange(false)&&!gate.heard)gate.forceStart();
+      bool finished=gate.push(raw,pcmIn);
+      recMs=gate.heard?int(gate.used/16):-int(elapsed);
+      micLevel=min(100,int(24*log10f(1.f+gate.peak)));
+      micEnergy=gate.lastEnergy;
+      micFloor=gate.floor;
+
+      if(gate.heard){
+        if(!listenSent){
+          size_t lLen=Bin::Xiaozhi::buildListenStart(sessionId,"manual",jsonBuf,2048);
+          if(!lLen||!ws.sendText(jsonBuf,lLen,cancelReq)){sessionAlive=false;break;}
+          listenSent=true;
+          if(gate.used>4800)sentSamples=gate.used-4800; // keep 300 ms look-back
+        }
+        // Encode and send 60 ms (960 samples) Opus packets continuously.
+        while(gate.used-sentSamples>=960&&!cancelReq.load()){
+          int encBytes=opus_encode(enc,pcmIn+sentSamples,960,opusPkt,sizeof opusPkt);
+          sentSamples+=960;
+          if(encBytes>0){
+            size_t wLen=Bin::Xiaozhi::packAudioFrame(ota.wsVersion,opusPkt,size_t(encBytes),wirePkt,sizeof wirePkt);
+            if(!wLen||!ws.sendBinary(wirePkt,wLen,cancelReq)){sessionAlive=false;break;}
+          }
+        }
+        if(!sessionAlive)break;
+      }
+      if(++pollDiv>=5){
+        pollDiv=0;
+        int pr=ws.poll(msg,cancelReq);
+        if(pr<0){sessionAlive=false;break;}
+        if(pr==1&&msg.opcode==Bin::Live::OP_TEXT){
+          Bin::Xiaozhi::parseServerMsg(reinterpret_cast<const char*>(msg.data),sm);
+          if(sm.type==Bin::Xiaozhi::MsgType::Mcp)handleMcp(sm);
+          else if(sm.type==Bin::Xiaozhi::MsgType::Stt&&sm.text[0])strlcpy(userText,sm.text,sizeof userText);
+        }
+      }
+      if(finished)break;
+    }
+
+    audioBusy=false;micLevel=0;
+    if(cancelReq.load()||idleExit||!sessionAlive)break;
+    if(!gate.heard||!listenSent)break;
+
+    // Pad and send last partial Opus frame (< 960 samples) if >= 160 samples, then listen stop.
+    size_t tailSamples=gate.used>sentSamples?(gate.used-sentSamples):0;
+    if(tailSamples>=160){
+      int16_t pad[960]{};
+      size_t take=min(size_t(960),tailSamples);
+      memcpy(pad,pcmIn+sentSamples,take*sizeof(int16_t));
+      int encBytes=opus_encode(enc,pad,960,opusPkt,sizeof opusPkt);
+      if(encBytes>0){
+        size_t wLen=Bin::Xiaozhi::packAudioFrame(ota.wsVersion,opusPkt,size_t(encBytes),wirePkt,sizeof wirePkt);
+        if(wLen)ws.sendBinary(wirePkt,wLen,cancelReq);
+      }
+    }
+    size_t sLen=Bin::Xiaozhi::buildListenStop(sessionId,jsonBuf,2048);
+    if(!sLen||!ws.sendText(jsonBuf,sLen,cancelReq)){sessionAlive=false;break;}
+
+    // Phase B: Receive Opus audio frames, STT/TTS subtitles, LLM emotion, and MCP tool calls.
+    stopReq=false;
+    replyText[0]=cmdText[0]=ttsNote[0]=0;
+    replyExpr=uint8_t(Bin::Expr::Happy);
+    state=State::Thinking;
+    uint64_t endSpeechAt=esp_timer_get_time();
+    uint64_t lastRxAt=endSpeechAt;
+    bool playStarted=false, gotAudio=false, turnDone=false, aborted=false;
+    if(job.volume<=0)strlcpy(ttsNote,"Loa đang tắt tiếng (âm lượng 0%)",sizeof ttsNote);
+
+    while(!turnDone&&!cancelReq.load()){
+      if(stopReq.load()&&!aborted){
+        aborted=true;
+        size_t aLen=Bin::Xiaozhi::buildAbort(sessionId,jsonBuf,2048);
+        if(aLen)ws.sendText(jsonBuf,aLen,cancelReq);
+        if(playStarted)ring.stopNow.store(true,std::memory_order_release);
+      }
+      int pr=ws.poll(msg,cancelReq);
+      if(pr<0){sessionAlive=false;break;}
+      if(pr==0){
+        uint64_t waitMs=(esp_timer_get_time()-lastRxAt)/1000;
+        if((aborted&&waitMs>=2000)||waitMs>=18000){
+          if(!aborted)sessionAlive=false;
+          break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(3));
+        continue;
+      }
+      lastRxAt=esp_timer_get_time();
+      if(msg.opcode==Bin::Live::OP_TEXT){
+        Bin::Xiaozhi::parseServerMsg(reinterpret_cast<const char*>(msg.data),sm);
+        if(sm.type==Bin::Xiaozhi::MsgType::Stt&&sm.text[0]){
+          strlcpy(userText,sm.text,sizeof userText);
+        }else if(sm.type==Bin::Xiaozhi::MsgType::Llm){
+          if(sm.emotion[0])replyExpr=uint8_t(Bin::Xiaozhi::mapEmotion(sm.emotion));
+          if(sm.text[0]&&!replyText[0])strlcpy(replyText,sm.text,sizeof replyText);
+        }else if(sm.type==Bin::Xiaozhi::MsgType::Tts){
+          if(!strcmp(sm.state,"sentence_start")&&sm.text[0]){
+            strlcpy(replyText,sm.text,sizeof replyText);
+          }else if(!strcmp(sm.state,"stop")){
+            turnDone=true;
+          }
+        }else if(sm.type==Bin::Xiaozhi::MsgType::Mcp){
+          handleMcp(sm);
+        }
+      }else if(msg.opcode==Bin::Live::OP_BIN&&!aborted&&!cancelReq.load()&&job.volume>0){
+        const uint8_t *opusData=nullptr;size_t opusLen=0;
+        if(Bin::Xiaozhi::unpackAudioFrame(ota.wsVersion,msg.data,msg.len,opusData,opusLen)){
+          int nDec=opus_decode(dec,opusData,opus_int32(opusLen),decPcm,5760,0);
+          if(nDec>0){
+            size_t pcmBytes=size_t(nDec)*2;
+            if(!playStarted){
+              ring.reset(srvRate);
+              ring.pushWait(reinterpret_cast<const uint8_t*>(decPcm),pcmBytes);
+              if(xTaskCreate(livePlayTask,"bin_play",6144,&ring,3,nullptr)==pdPASS){
+                playStarted=true;
+              }else{
+                ring.consumerDone.store(true,std::memory_order_release);
+              }
+              if(!gotAudio){
+                gotAudio=true;
+                Serial.printf("Xiaozhi first audio %lu ms\n",
+                  (unsigned long)((esp_timer_get_time()-endSpeechAt)/1000));
+              }
+            }else{
+              ring.pushWait(reinterpret_cast<const uint8_t*>(decPcm),pcmBytes);
+            }
+          }
+        }
+      }
+    }
+
+    if(playStarted){
+      ring.producerDone.store(true,std::memory_order_release);
+      if(cancelReq.load()||stopReq.load())ring.stopNow.store(true,std::memory_order_release);
+      while(!ring.consumerDone.load(std::memory_order_acquire))vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    speakLevel=0;audioBusy=false;
+    if(cancelReq.load())break;
+    if(!sessionAlive){
+      if(!gotAudio&&!replyText[0])retErr="Kết nối Xiaozhi bị ngắt, thử lại nhé";
+      break;
+    }
+    if(Bin::endConversation(userText))break;
+    waitAbortable(350);
+  }
+
+  opus_encoder_destroy(enc);
+  opus_decoder_destroy(dec);
+  ws.close(!cancelReq.load());
+  free(jsonBuf);free(pcmIn);free(ringBuf);free(decPcm);
+  return retErr;
+}
+
 inline void voiceTask(void *arg){
   Job *job=static_cast<Job*>(arg);
+  if(!strcmp(job->ai.url,"xiaozhi")){
+    const char *xErr=runXiaozhi(*job);
+    delete job;
+    audioBusy=false;
+    if(cancelReq.load())state=State::Idle;
+    else if(!xErr)state=State::Ended;
+    else{strlcpy(error,xErr,sizeof error);state=State::Failed;}
+    vTaskDelete(nullptr);return;
+  }
   if(!strcmp(job->ai.url,"gemini-live")){
     const char *lErr=runGeminiLive(*job);
     delete job;
@@ -956,7 +1327,7 @@ inline void voiceTask(void *arg){
 }
 
 inline bool start(const Bin::AiSettings &ai,const Bin::AiPrefs &ap,const char *longCustom,
-                  const char *memPrompt,const char *context,const Bin::VoiceSession &session){
+                  const char *memPrompt,const char *context,const Bin::VoiceSession &session,const char *wifiSsid=""){
   State st=state.load();
   if(st==State::Listening||st==State::Thinking||st==State::Speaking)return false;
   if(ap.micMute){
@@ -973,6 +1344,7 @@ inline bool start(const Bin::AiSettings &ai,const Bin::AiPrefs &ap,const char *l
     state=State::Failed;return false;
   }
   job->ai=ai;
+  strlcpy(job->ssid,wifiSsid?wifiSsid:"",sizeof job->ssid);
   job->volume=Sound::volume;
   job->micSens=ap.micSens;
   job->memoryOn=ap.memoryOn!=0;
@@ -1001,10 +1373,11 @@ inline bool start(const Bin::AiSettings &ai,const Bin::AiPrefs &ap,const char *l
   stopReq=false;cancelReq=false;forceReq=false;cmdPending=false;
   micLevel=0;micEnergy=0;micFloor=0;speakLevel=0;recMs=0;
   userText[0]=replyText[0]=cmdText[0]=error[0]=ttsNote[0]=0;
-  bool isLive=!strcmp(ai.url,"gemini-live");
-  audioBusy=!isLive;
-  state=isLive?State::Thinking:State::Listening;
-  if(xTaskCreate(voiceTask,"bin_voice",16384,job,2,nullptr)!=pdPASS){
+  bool isStream=!strcmp(ai.url,"gemini-live")||!strcmp(ai.url,"xiaozhi");
+  uint32_t stackBytes=!strcmp(ai.url,"xiaozhi")?32768:16384;
+  audioBusy=!isStream;
+  state=isStream?State::Thinking:State::Listening;
+  if(xTaskCreate(voiceTask,"bin_voice",stackBytes,job,2,nullptr)!=pdPASS){
     delete job;audioBusy=false;strlcpy(error,"Thiếu bộ nhớ thu âm",sizeof error);
     state=State::Failed;return false;
   }

@@ -156,6 +156,9 @@ with sync_playwright() as pw:
   page.fill('#aiTok','AIzaFreeKey999')
   expect_post('saveAi','ai',b'gemini-live\tAIzaFreeKey999\t\t2\t')
   assert page.locator('#aiTokNote').text_content()=='Đã lưu mã' and page.input_value('#aiTok')==''
+  page.select_option('#aiMode','xiaozhi')
+  assert not page.locator('#aiUrlBox').is_visible()
+  expect_post('saveAi','ai',b'xiaozhi\t\t\t\t')
   page.select_option('#aiMode','gemini')
   expect_post('saveAi','ai',b'gemini\t\t\t\t')
   page.wait_for_function("document.querySelector('#memCount').textContent==='2 / 32'")

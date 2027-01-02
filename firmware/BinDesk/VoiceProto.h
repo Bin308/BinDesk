@@ -43,10 +43,13 @@ struct AiSettings {
 inline bool isGeminiUrl(const char *s){
   return s&&(!strcmp(s,"gemini")||!strcmp(s,"gemini-live"));
 }
+inline bool isXiaozhiUrl(const char *s){
+  return s&&!strcmp(s,"xiaozhi");
+}
 
 inline bool validAiUrl(const char *s){
   if(!s||!*s)return true;
-  if(isGeminiUrl(s))return true;
+  if(isGeminiUrl(s)||isXiaozhiUrl(s))return true;
   if(strncmp(s,"http://",7)!=0&&strncmp(s,"https://",8)!=0)return false;
   size_t len=strlen(s);
   if(len>=sizeof(AiSettings::url))return false;
@@ -60,6 +63,7 @@ inline bool validAiUrl(const char *s){
 }
 
 inline bool aiConfigured(const AiSettings &a){
+  if(isXiaozhiUrl(a.url))return true;
   if(isGeminiUrl(a.url))return a.token[0]!=0;
   return a.url[0]!=0;
 }

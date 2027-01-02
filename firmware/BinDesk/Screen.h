@@ -415,8 +415,11 @@ struct Ui {
         button(365,8,98,"Về",false,42);
         face(240,108,1,pose);
         if(voiceMode>=1&&voiceMode<=4){
-          bool isLive=!strcmp(ai.url,"gemini-live");
-          txt(273,29,voiceMode==1?(isLive?"Live · Mic bật":"Micro bật"):(isLive?"Live · Mic tắt":"Micro tắt"),font15,voiceMode==1?ice:muted);
+          bool isLive=!strcmp(ai.url,"gemini-live"), isXz=isXiaozhiUrl(ai.url);
+          const char *st=isXz?(voiceMode==1?"Xiaozhi · Mic bật":"Xiaozhi · Mic tắt"):
+                         isLive?(voiceMode==1?"Live · Mic bật":"Live · Mic tắt"):
+                         (voiceMode==1?"Micro bật":"Micro tắt");
+          txt(273,29,st,font15,voiceMode==1?ice:muted);
         }
         if(voiceMode==1){
           if(!voiceDetected&&voiceReply[0]){
@@ -441,15 +444,18 @@ struct Ui {
           button(16,252,212,"Kết thúc");
           button(242,252,222,voiceDetected?"Gửi ngay":"Thu ngay",true);
         }else if(voiceMode==2){
-          txt(240,182,!strcmp(ai.url,"gemini-live")?"Gemini Live đang xử lý...":"Bin đang suy nghĩ...",font22,lavender);
+          const char *th=isXiaozhiUrl(ai.url)?"Đang kết nối Xiaozhi...":
+                         !strcmp(ai.url,"gemini-live")?"Gemini Live đang xử lý...":"Bin đang suy nghĩ...";
+          txt(240,182,th,font22,lavender);
           for(int i=0;i<3;i++)g.dot(216+i*24,218,(voiceTick%3==i)?7:4,(voiceTick%3==i)?ice:lightPanel);
           button(120,252,240,"Kết thúc");
         }else if(voiceMode==3){
           wrapTxt(240,174,444,3,23,voiceReply[0]?voiceReply:"Bin đang trả lời...",font18,softWhite);
           button(16,252,212,"Kết thúc");button(242,252,222,"Dừng nói",true);
         }else if(voiceMode==5){
-          wrapTxt(240,178,444,2,24,voiceReply[0]?voiceReply:"Không kết nối được AI",font18,pink);
-          txt(240,228,"Cài đặt > Wi-Fi > Trợ lý AI để nhập khóa Gemini",font15,muted);
+          bool isAct=voiceReply[0]&&strstr(voiceReply,"Mã kích hoạt")!=nullptr;
+          wrapTxt(240,178,444,2,24,voiceReply[0]?voiceReply:"Không kết nối được AI",font18,isAct?ice:pink);
+          txt(240,228,isXiaozhiUrl(ai.url)?"Nhập mã tại xiaozhi.me rồi bấm Thử lại":"Cài đặt > Wi-Fi > Trợ lý AI để nhập khóa Gemini",font15,muted);
           button(16,252,290,aiConfigured(ai)?"Thử lại":"Mở cài đặt AI",true);button(318,252,146,"Về");
         }else if(voiceMode==4){
           wrapTxt(240,165,438,2,21,voiceReply,font18,softWhite);
