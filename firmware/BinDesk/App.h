@@ -23,6 +23,37 @@ bool paint=true,facePaint=false,dimmed=false,screenOff=false,isTestBoot=false,ch
 uint64_t started=0,webEnd=0,autoClose=0,checkAt=0,bootAt=0,clockAt=0,retryAt=0,nextTap=0,nextMic=0,nextTry=0,
          lastFrame=0,nextGhCheck=0,washEnd=0,nextWash=0,nextWeather=0,nextChime=0,alertEnd=0,nextVoiceAnim=0;
 int mask=0,hour=-1,minute=-1,yday=-1,washStep=0,alertChimeKind=0;
+int activeBrightness(){
+  int base=ui.nightActive?min(ui.brightness,int(ui.desk.nightLight)):ui.brightness;
+  return dimmed?max(4,base/(ui.nightActive?2:5)):base;
+}
+bool saveDesk(){
+  Bin::clampSettings(ui.desk);
+  if(!ui.nvs||prefs.putBytes("desk12",&ui.desk,sizeof ui.desk)!=sizeof ui.desk){
+    ui.desk=Portal::desk;return false;
+  }
+  if(ui.desk.waterMins!=Portal::desk.waterMins)remind.waterSec=0;
+  if(ui.desk.restMins!=Portal::desk.restMins)remind.restSec=0;
+  if(!ui.desk.alarmOn)ui.alarm.stop();
+  Portal::desk=ui.desk;return true;
+}
+bool saveDev(){
+  Bin::clampDevice(ui.dev);
+  Bin::DisplaySettings d{ui.dev,uint8_t(ui.brightness)};
+  if(!ui.nvs||prefs.putBytes("dev131",&d,sizeof d)!=sizeof d){
+    ui.dev=Portal::dev;ui.brightness=Portal::brightness;return false;
+  }
+  Sound::setVolume(ui.dev.volume);
+  Portal::dev=ui.dev;Portal::brightness=ui.brightness;return true;
+}
+bool requestWeather(uint64_t now){
+  if(!ui.online||Weather::busy)return false;
+  paint=true;
+  if(!Weather::start(ui.desk.lat,ui.desk.lon)){
+    nextWeather=now+60000;ui.weatherFailed=true;return false;
+  }
+  fetchRevision=placeRevision;ui.weatherBusy=true;nextWeather=now+30ULL*60*1000;return true;
+}
 bool saveAi(){
   Bin::clampAi(ui.ai);
   if(!ui.nvs||prefs.putBytes("ai20",&ui.ai,sizeof ui.ai)!=sizeof ui.ai){
@@ -91,37 +122,6 @@ void executeVoiceCommands(const char *cmds){
     p=nl+1;
   }
   paint=true;
-}
-int activeBrightness(){
-  int base=ui.nightActive?min(ui.brightness,int(ui.desk.nightLight)):ui.brightness;
-  return dimmed?max(4,base/(ui.nightActive?2:5)):base;
-}
-bool saveDesk(){
-  Bin::clampSettings(ui.desk);
-  if(!ui.nvs||prefs.putBytes("desk12",&ui.desk,sizeof ui.desk)!=sizeof ui.desk){
-    ui.desk=Portal::desk;return false;
-  }
-  if(ui.desk.waterMins!=Portal::desk.waterMins)remind.waterSec=0;
-  if(ui.desk.restMins!=Portal::desk.restMins)remind.restSec=0;
-  if(!ui.desk.alarmOn)ui.alarm.stop();
-  Portal::desk=ui.desk;return true;
-}
-bool saveDev(){
-  Bin::clampDevice(ui.dev);
-  Bin::DisplaySettings d{ui.dev,uint8_t(ui.brightness)};
-  if(!ui.nvs||prefs.putBytes("dev131",&d,sizeof d)!=sizeof d){
-    ui.dev=Portal::dev;ui.brightness=Portal::brightness;return false;
-  }
-  Sound::setVolume(ui.dev.volume);
-  Portal::dev=ui.dev;Portal::brightness=ui.brightness;return true;
-}
-bool requestWeather(uint64_t now){
-  if(!ui.online||Weather::busy)return false;
-  paint=true;
-  if(!Weather::start(ui.desk.lat,ui.desk.lon)){
-    nextWeather=now+60000;ui.weatherFailed=true;return false;
-  }
-  fetchRevision=placeRevision;ui.weatherBusy=true;nextWeather=now+30ULL*60*1000;return true;
 }
 void wakeScreen(){
   if(!screenOff)return;
