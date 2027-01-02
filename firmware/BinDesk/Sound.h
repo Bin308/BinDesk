@@ -7,16 +7,16 @@ I2SClass stream;
 uint8_t addr=0;
 bool active=false;
 int volume=70;  // 0..100 master speaker volume
+bool writeReg(uint8_t r, uint8_t v){
+  Wire.beginTransmission(addr); Wire.write(r); Wire.write(v);
+  return Wire.endTransmission()==0;
+}
 void setVolume(int v){
   volume=v<0?0:v>100?100:v;
   if(active&&addr){
     uint8_t dac=volume==0?0x00:uint8_t(0x82+volume*0x38/100);
     writeReg(0x32,dac);
   }
-}
-bool writeReg(uint8_t r, uint8_t v){
-  Wire.beginTransmission(addr); Wire.write(r); Wire.write(v);
-  return Wire.endTransmission()==0;
 }
 int readReg(uint8_t r){
   Wire.beginTransmission(addr);Wire.write(r);
