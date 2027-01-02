@@ -94,8 +94,11 @@ struct Client {
     cfg.crt_bundle_attach=esp_crt_bundle_attach;
     cfg.timeout_ms=10000;
     cfg.non_block=false; // blocking during handshake for clean fast connect
-    tls=esp_tls_conn_new_sync(host,int(strlen(host)),port,&cfg);
+    tls=esp_tls_init();
     if(!tls)return false;
+    if(esp_tls_conn_new_sync(host,int(strlen(host)),port,&cfg,tls)!=1){
+      close(false);return false;
+    }
 
     uint8_t nonce[16];
     esp_fill_random(nonce,sizeof nonce);
