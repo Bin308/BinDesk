@@ -1,8 +1,18 @@
-# Bin Desk v1.3.0
+# Bin Desk v1.3.1
 
 Trợ lý để bàn tiếng Việt cho **LCDWIKI ES3C40P**, ESP32-S3 N16R8, màn hình 4 inch ST7796S, cảm ứng FT6336U. Bản v1.3 hoàn thiện toàn bộ giai đoạn 1–4: khuôn mặt biểu cảm, tiện ích để bàn (âm lịch, thời tiết, Pomodoro, hẹn giờ, báo thức, nhắc uống nước/nghỉ mắt, chế độ đêm), 5 bảng màu giao diện, 3 bố cục trang chính, điều chỉnh âm lượng/độ sáng trên Bin và qua trang quản lý điện thoại/máy tính, cùng OTA trực tiếp từ GitHub có ký số và tự khôi phục khi lỗi. Trò chuyện AI bắt đầu từ v2.0. Xem [lộ trình](ROADMAP.md).
 
 ![Màn hình mẫu vẽ từ mã firmware với giờ minh họa](BinDesk.png)
+
+## Thay đổi trong v1.3.1
+
+- Báo thức được ưu tiên khi trùng hẹn giờ hoặc Pomodoro. Đóng một chuông vẫn giữ các chuông còn chờ và lịch báo lại. Có thể chỉnh từng phút trên Bin.
+- Hẹn giờ, Pomodoro và báo lại tính theo thời gian thực đã trôi qua. Màn hình chính và các trang tiện ích dùng chung lịch ban đêm.
+- Trang quản lý cần PIN mới đọc được cài đặt. Khi tải lỗi, chạm **Tải lại cài đặt**. Bin chỉ lưu các trường đã sửa và xác nhận sau khi ghi bộ nhớ thành công. **Thử loa** dùng âm lượng đang chọn, sau đó khôi phục mức cũ.
+- Khi đổi địa điểm, Bin bỏ kết quả thời tiết của nơi cũ. Tọa độ bằng 0 được giữ nguyên. Đã sửa hai trường hợp ngày âm bằng 0.
+- **Để sau** khi thiết lập Wi-Fi lần đầu sau OTA không còn gây quay lui nhầm. Trang quản lý thông báo bình thường khi Bin đã ở phiên bản mới nhất.
+
+Nếu đang mở trang quản lý của bản cũ, hãy tải lại trang sau khi nâng cấp. Báo thức chờ và bộ đếm nằm trong RAM. Tránh khởi động lại hoặc cài firmware khi đang đếm giờ.
 
 ## Nạp lần đầu
 
