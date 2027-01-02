@@ -31,7 +31,8 @@ with sync_playwright() as pw:
      if len(reads)==2:return self.answer(b"Unavailable",status=503)
      if len(reads)==3:return self.answer(b"DESK\ttruncated")
      return self.answer(("DESK\tHuế\t16.4637\t107.5909\t1\t6\t3\t45\t60\t1\t20\t6\t8\n"
-                         "DISP\t75\t30\t2\t1\tES3C40P").encode())
+                         "DISP\t75\t30\t2\t1\tES3C40P\n"
+                         "AI\thttp://192.168.1.9:8787\t1\t1\t0\tLầy lội bạn thân").encode())
     if self.path in ("/display","/desk"):errors.append("legacy config read")
     if self.path=="/mode":return self.answer(mode.encode())
     self.answer(page_src.encode(),"text/html")
@@ -60,7 +61,7 @@ with sync_playwright() as pw:
   assert page.evaluate("document.documentElement.scrollWidth <= 360")
   page.click('#clock');assert not posted
   page.fill('#code','01234')
-  assert not reads and page.is_disabled('#saveDesk') and page.is_disabled('#saveDisp')
+  assert not reads and page.is_disabled('#saveDesk') and page.is_disabled('#saveDisp') and page.is_disabled('#saveAi')
   if mode=='ap':
    page.click('#rescan');assert not scans
   page.fill('#code','012345')
@@ -89,6 +90,9 @@ with sync_playwright() as pw:
   assert reads==['012345','012346','012346','012346']
   assert page.input_value('#alarmTime')=='06:03' and page.is_checked('#alarmOn')
   assert page.input_value('#vol')=='30' and page.input_value('#bright')=='75'
+  assert page.input_value('#aiUrl')=='http://192.168.1.9:8787' and page.input_value('#aiTok')==''
+  assert page.locator('#aiTokNote').text_content()=='Đã lưu mã'
+  assert page.input_value('#aiPersona')=='1' and page.input_value('#aiCustom')=='Lầy lội bạn thân'
   if mode=='ap':
    page.wait_for_selector('#nets button')
    assert scans[-1]==('scan','012346',b'refresh') and len(scans)==8
@@ -128,6 +132,9 @@ with sync_playwright() as pw:
   for volume in ['90','0']:
    page.locator('#vol').evaluate("(el,v)=>{el.value=v; el.dispatchEvent(new Event('input'))}",volume)
    expect_post('beepBtn','beep',volume.encode())
+  page.select_option('#aiPersona','4');page.fill('#aiCustom','Ngoan hiền thích in 3D');page.fill('#aiTok','-')
+  expect_post('saveAi','ai','\t-\t4\t\tNgoan hiền thích in 3D'.encode())
+  assert page.locator('#aiTokNote').text_content()=='Chưa đặt' and page.input_value('#aiTok')==''
   if mode=='lan':
    page.click('#remote summary')
    expect_post('check','check',b'github')

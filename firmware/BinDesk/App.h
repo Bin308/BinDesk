@@ -21,8 +21,77 @@ struct Gesture {bool down=false,consumed=false,moved=false,longDone=false;Point 
 uint64_t ms(){return esp_timer_get_time()/1000ULL;}
 bool paint=true,facePaint=false,dimmed=false,screenOff=false,isTestBoot=false,changing=false,mdns=false,bootHeld=false;
 uint64_t started=0,webEnd=0,autoClose=0,checkAt=0,bootAt=0,clockAt=0,retryAt=0,nextTap=0,nextMic=0,nextTry=0,
-         lastFrame=0,nextGhCheck=0,washEnd=0,nextWash=0,nextWeather=0,nextChime=0,alertEnd=0;
+         lastFrame=0,nextGhCheck=0,washEnd=0,nextWash=0,nextWeather=0,nextChime=0,alertEnd=0,nextVoiceAnim=0;
 int mask=0,hour=-1,minute=-1,yday=-1,washStep=0,alertChimeKind=0;
+bool saveAi(){
+  Bin::clampAi(ui.ai);
+  if(!ui.nvs||prefs.putBytes("ai20",&ui.ai,sizeof ui.ai)!=sizeof ui.ai){
+    ui.ai=Portal::ai;return false;
+  }
+  Portal::ai=ui.ai;return true;
+}
+void buildAiContext(char *out,size_t n){
+  char wx[48]="chua co";
+  if(ui.weather.valid)snprintf(wx,sizeof wx,"%s %dC %s",ui.desk.city,ui.weather.temp,ui.weather.desc);
+  char al[20]="tat";
+  if(ui.desk.alarmOn)snprintf(al,sizeof al,"%02d:%02d",ui.desk.alarmHour,ui.desk.alarmMin);
+  snprintf(out,n,"Gio %s | %s | %s | Thoi tiet %s | Bao thuc %s | Pomo %s | Sang %d%% | Am luong %d%%",
+    ui.clock,ui.date,ui.lunar[0]?ui.lunar:"-",wx,al,
+    ui.pomo.running?ui.pomo.label():"dung",ui.brightness,int(ui.dev.volume));
+}
+void executeVoiceCommands(const char *cmds){
+  if(!cmds||!*cmds)return;
+  uint64_t now=ms();
+  char buf[257];strlcpy(buf,cmds,sizeof buf);
+  char *p=buf;
+  while(*p){
+    char *nl=strchr(p,'\n');
+    if(nl)*nl=0;
+    Bin::VoiceAction act;
+    if(Bin::parseVoiceCommand(p,act)){
+      using K=Bin::VoiceAction::Kind;
+      switch(act.kind){
+        case K::TimerSet:
+          ui.timer.presetSec=act.a;ui.timer.reset();ui.timer.toggle(now);break;
+        case K::TimerStop: ui.timer.running=false;break;
+        case K::TimerReset: ui.timer.reset();break;
+        case K::PomoStart: if(!ui.pomo.running)ui.pomo.toggle(now);break;
+        case K::PomoPause: if(ui.pomo.running)ui.pomo.toggle(now);break;
+        case K::PomoNext: ui.pomo.nextPhase(false);break;
+        case K::PomoReset: ui.pomo.reset();break;
+        case K::AlarmOn:
+          ui.desk.alarmOn=true;ui.desk.alarmHour=uint8_t(act.a);ui.desk.alarmMin=uint8_t(act.b);
+          saveDesk();break;
+        case K::AlarmOff:
+          ui.desk.alarmOn=false;ui.alarm.stop();saveDesk();break;
+        case K::Bright:
+          ui.brightness=act.a;saveDev();Panel::brightness(activeBrightness());break;
+        case K::Volume:
+          ui.dev.volume=uint8_t(act.a);saveDev();break;
+        case K::Theme:
+          ui.dev.theme=uint8_t(act.a);saveDev();break;
+        case K::Style:
+          ui.dev.homeStyle=uint8_t(act.a);saveDev();break;
+        case K::NightOn:
+          ui.desk.nightOn=true;saveDesk();ui.nightActive=Bin::isNightHour(hour,ui.desk);
+          Panel::brightness(activeBrightness());break;
+        case K::NightOff:
+          ui.desk.nightOn=false;saveDesk();ui.nightActive=false;
+          Panel::brightness(activeBrightness());break;
+        case K::Water:
+          ui.desk.waterMins=uint8_t(act.a);saveDesk();break;
+        case K::Rest:
+          ui.desk.restMins=uint8_t(act.a);saveDesk();break;
+        case K::WeatherRefresh:
+          requestWeather(now);break;
+        default: break;
+      }
+    }
+    if(!nl)break;
+    p=nl+1;
+  }
+  paint=true;
+}
 int activeBrightness(){
   int base=ui.nightActive?min(ui.brightness,int(ui.desk.nightLight)):ui.brightness;
   return dimmed?max(4,base/(ui.nightActive?2:5)):base;
@@ -70,6 +139,7 @@ void drawFace(){
 bool lively(Page p){return p==Page::Home||p==Page::Face;}
 void to(Page p){
   if(ui.page==Page::Test&&p!=Page::Test)Sound::stop();
+  if(ui.page==Page::Voice&&p!=Page::Voice&&Voice::active())Voice::cancel();
   if(ui.page==Page::Wash&&p!=Page::Wash)Panel::brightness(ui.brightness);
   if(p!=Page::Home&&p!=Page::Face)wakeScreen();
   if(lively(p)&&!lively(ui.page))mind.wake(ms());
@@ -152,6 +222,7 @@ void portal(bool setup){
   ui.remain=600;webEnd=ms()+600000;
   Portal::desk=ui.desk;
   Portal::dev=ui.dev;
+  Portal::ai=ui.ai;
   Portal::brightness=ui.brightness;
   const esp_partition_t *runPart=esp_ota_get_running_partition();
   snprintf(Portal::info,sizeof Portal::info,"v" BIN_VERSION " · %s · PSRAM %dMB%s",
@@ -213,13 +284,60 @@ void swipe(int dir){
   if(s<0){if((ui.page==Page::Test||ui.page==Page::Care||ui.page==Page::Style)&&dir<0)to(Page::Menu);return;}
   s+=dir;if(s>=0&&s<5)to(order[s]);
 }
+void openVoice(bool autoListen){
+  if(!ui.online){notify("Cần kết nối Wi-Fi","Mở Cài đặt > Wi-Fi để nối mạng",4);return;}
+  if(ui.web)closeWeb();
+  to(Page::Voice);
+  ui.voiceReply[0]=ui.voiceUser[0]=0;
+  ui.voiceLevel=0;ui.voiceSec=0;ui.voiceTick=0;
+  if(!ui.ai.url[0]){
+    ui.voiceMode=0;ui.pose=Bin::Pose();paint=true;return;
+  }
+  if(autoListen){
+    if(!Sound::begin()){
+      ui.voiceMode=5;strlcpy(ui.voiceReply,"Micro ES8311 chưa sẵn sàng",sizeof ui.voiceReply);
+      ui.pose=Bin::Pose();ui.pose.expr=Expr::Sad;paint=true;return;
+    }
+    char ctx[192];buildAiContext(ctx,sizeof ctx);
+    if(Voice::start(ui.ai,ctx)){
+      ui.voiceMode=1;ui.pose=Bin::Pose();ui.pose.expr=Expr::Listening;paint=true;
+    }else{
+      Sound::stop();
+      ui.voiceMode=5;strlcpy(ui.voiceReply,Voice::error,sizeof ui.voiceReply);
+      ui.pose=Bin::Pose();ui.pose.expr=Expr::Sad;paint=true;
+    }
+  }else{
+    ui.voiceMode=0;ui.pose=Bin::Pose();paint=true;
+  }
+}
 void tap(int x,int y){
   uint64_t now=ms();
   if(lively(ui.page)){
     float lx,ly;
-    if(ui.page==Page::Home&&y<56&&x>340)cycleLight();
+    if(ui.page==Page::Home&&y<56&&x>=270&&x<348)openVoice(true);
+    else if(ui.page==Page::Home&&y<56&&x>=348)cycleLight();
     else if(onFace({x,y},lx,ly)){mind.tap(now);mind.lookAt(lx,ly,now);}
     else mind.tap(now);
+    return;
+  }
+  if(ui.page==Page::Voice){
+    if(y<58&&x>350){Voice::cancel();home();return;}
+    if(y<58&&x<190&&!Voice::active()){
+      ui.ai.persona=(ui.ai.persona+1)%Bin::personaCount;saveAi();paint=true;return;
+    }
+    if(y>=245){
+      if(ui.voiceMode==1){
+        if(x<235){Voice::cancel();home();}
+        else Voice::stopEarly();
+      }else if(ui.voiceMode==2){
+        Voice::cancel();home();
+      }else if(ui.voiceMode==3){
+        Voice::stopEarly();
+      }else{
+        if(x<312)openVoice(true);
+        else home();
+      }
+    }
     return;
   }
   if(ui.page==Page::Weather){
@@ -456,6 +574,13 @@ void networkEvent(){
     }
     Portal::complete(Result::Saved);paint=true;return;
   }
+  if(ev==Event::Ai){
+    auto next=ui.ai;
+    if(!Bin::patchAi(Portal::patch,next)){Portal::complete(Result::Invalid);return;}
+    ui.ai=next;
+    if(!saveAi()){Portal::complete(Result::Failed);return;}
+    Portal::complete(Result::Saved);paint=true;return;
+  }
   if(ev==Event::Close){home();notify("Đã đóng sau 5 lần sai PIN");return;}
   if(ev==Event::Wifi){
     delay(300);closeWeb();
@@ -533,8 +658,8 @@ void clockTick(uint64_t now){
   AlertKind kind=Bin::pendingAlert(ui.alarm,ui.timer,ui.pomo);
   bool preempt=kind==AlertKind::Alarm&&activeAlert!=AlertKind::Alarm;
   bool blocked=ui.page==Page::Progress||ui.page==Page::Install||ui.page==Page::Confirm||
-    ui.page==Page::Calibrate||ui.page==Page::Wash||(ui.page==Page::Alert&&!preempt)||
-    Portal::action!=Event::Idle||Github::state==Github::State::Downloading;
+    ui.page==Page::Calibrate||ui.page==Page::Wash||ui.page==Page::Voice||Voice::active()||
+    (ui.page==Page::Alert&&!preempt)||Portal::action!=Event::Idle||Github::state==Github::State::Downloading;
   if(!blocked){
     if(kind==AlertKind::Alarm){
       char at[24];snprintf(at,sizeof at,"Báo thức %02d:%02d",ui.desk.alarmHour,ui.desk.alarmMin);
@@ -590,6 +715,9 @@ void begin(){
     Sound::setVolume(ui.dev.volume);
     Portal::dev=ui.dev;
     Portal::brightness=ui.brightness;
+    if(prefs.getBytesLength("ai20")==sizeof ui.ai)prefs.getBytes("ai20",&ui.ai,sizeof ui.ai);
+    Bin::clampAi(ui.ai);
+    Portal::ai=ui.ai;
   }
   ui.pose.open=0;draw();Panel::brightness(ui.brightness);
   ui.touchOk=Panel::initTouch();WiFi.persistent(false);WiFi.setHostname("bin");
@@ -636,6 +764,49 @@ void tick(){
   if(ui.page==Page::Alert){
     if(alertEnd&&now>=alertEnd)finishAlert(false);
     else if(nextChime&&now>=nextChime){Sound::chime(alertChimeKind);nextChime=now+5000;}
+  }
+  if(Sound::active&&ui.page!=Page::Test&&ui.page!=Page::Voice&&!Voice::active())Sound::stop();
+  if(Voice::cmdPending.exchange(false))executeVoiceCommands(Voice::cmdText);
+  if(ui.page==Page::Voice){
+    Voice::State vs=Voice::state.load();
+    int mode=vs==Voice::State::Listening?1:vs==Voice::State::Thinking?2:
+             vs==Voice::State::Speaking?3:vs==Voice::State::Done?4:
+             vs==Voice::State::Failed?5:0;
+    if(ui.voiceMode!=mode){
+      ui.voiceMode=mode;
+      if(mode==3||mode==4){
+        strlcpy(ui.voiceReply,Voice::replyText,sizeof ui.voiceReply);
+        strlcpy(ui.voiceUser,Voice::userText,sizeof ui.voiceUser);
+        ui.pose=Bin::Pose();
+        uint8_t re=Voice::replyExpr.load();
+        ui.pose.expr=re<=uint8_t(Expr::Sleep)?Expr(re):Expr::Happy;
+        if(mode==4)autoClose=now+25000;
+      }else if(mode==5){
+        strlcpy(ui.voiceReply,Voice::error,sizeof ui.voiceReply);
+        ui.pose=Bin::Pose();ui.pose.expr=Expr::Sad;
+      }else if(mode==1){
+        ui.pose=Bin::Pose();ui.pose.expr=Expr::Listening;autoClose=0;
+      }else if(mode==2){
+        ui.pose=Bin::Pose();ui.pose.expr=Expr::Thinking;autoClose=0;
+      }
+      paint=true;
+    }
+    if(mode==1&&now>=nextVoiceAnim){
+      nextVoiceAnim=now+75;ui.voiceTick++;
+      ui.voiceLevel=Voice::micLevel.load();
+      ui.voiceSec=(Voice::recMs.load()+500)/1000;
+      paint=true;
+    }else if(mode==2&&now>=nextVoiceAnim){
+      nextVoiceAnim=now+160;ui.voiceTick++;
+      ui.pose.gx=(ui.voiceTick%6<3)?4:-4;ui.pose.gy=-4;
+      paint=true;
+    }else if(mode==3&&now>=nextVoiceAnim){
+      nextVoiceAnim=now+65;ui.voiceTick++;
+      ui.pose.talk=Voice::speakLevel.load();
+      paint=true;
+    }else if(mode==4&&ui.pose.talk){
+      ui.pose.talk=0;paint=true;
+    }
   }
   bool passive=lively(ui.page)||ui.page==Page::Weather||ui.page==Page::Tools||
     ui.page==Page::Care||ui.page==Page::Style||ui.page==Page::Menu;

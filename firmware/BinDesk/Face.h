@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <math.h>
 namespace Bin {
-enum class Expr : uint8_t { Neutral, Happy, Sad, Surprised, Love, Yawn, Sleepy, Sleep };
+enum class Expr : uint8_t { Neutral, Happy, Sad, Surprised, Love, Yawn, Sleepy, Sleep, Listening, Thinking, Speaking };
 // One rendered frame. Integer fields so the app redraws only when a pixel changes.
 struct Pose {
   Expr expr=Expr::Neutral;
@@ -12,8 +12,9 @@ struct Pose {
   int gx=0,gy=0;  // gaze, -10..10 horizontally, -6..6 vertically
   int bob=0;      // breathing offset, -2..2 per size unit
   int zz=-1;      // sleep bubble phase 0..29, -1 hidden
+  int talk=0;     // animated mouth level 0..100 while speaking
   bool operator==(const Pose &o) const {
-    return expr==o.expr&&open==o.open&&gx==o.gx&&gy==o.gy&&bob==o.bob&&zz==o.zz;
+    return expr==o.expr&&open==o.open&&gx==o.gx&&gy==o.gy&&bob==o.bob&&zz==o.zz&&talk==o.talk;
   }
   bool operator!=(const Pose &o) const {return !(*this==o);}
 };

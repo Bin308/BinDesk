@@ -149,8 +149,10 @@ int main(){
   // Every expression, gaze, blink and breathing offset stays inside the columns sent
   // by the partial redraw, so the rest of the panel never goes stale.
   std::vector<Pose> poses;
-  for(int e=0;e<8;e++)for(int gx:{-10,10})for(int gy:{-6,6})for(int bob:{-2,2})for(int open:{0,8,30,50,100}){
-    Pose p;p.expr=Expr(e);p.gx=gx;p.gy=gy;p.bob=bob;p.open=open;poses.push_back(p);
+  for(int e=0;e<11;e++)for(int gx:{-10,10})for(int gy:{-6,6})for(int bob:{-2,2})for(int open:{0,8,30,50,100}){
+    Pose p;p.expr=Expr(e);p.gx=gx;p.gy=gy;p.bob=bob;p.open=open;
+    if(p.expr==Expr::Speaking)p.talk=75;
+    poses.push_back(p);
     if(p.expr==Expr::Sleep&&open==100)for(int z=0;z<30;z++){p.zz=z;poses.push_back(p);}
   }
   std::vector<Color> ref(480*320);
@@ -268,6 +270,41 @@ int main(){
       run(Page::Style,th==0?"style.ppm":nullptr);
     }
     ui.dev={};ui.cache=nullptr;
+    // Voice assistant protocol (v2.0): AiSettings patch, BINV1 header, WAV, base64, commands, Page::Voice
+    AiSettings ai;
+    char aiPatch[]="http://192.168.1.9:8787/\tsecret99\t1\t1\tLầy lội vui tính";
+    assert(patchAi(aiPatch,ai)&&!strcmp(ai.url,"http://192.168.1.9:8787")&&!strcmp(ai.token,"secret99"));
+    assert(ai.persona==1&&ai.voice==1&&!strcmp(ai.custom,"Lầy lội vui tính"));
+    char aiClearTok[]="\t-\t4\t\t";
+    assert(patchAi(aiClearTok,ai)&&!ai.token[0]&&ai.persona==4&&!strcmp(ai.url,"http://192.168.1.9:8787"));
+    char aiBadUrl[]="ftp://bad\t\t\t\t";
+    assert(!patchAi(aiBadUrl,ai));
+    char b64[32]{};base64Encode((const uint8_t*)"Bin",3,b64,sizeof b64);assert(!strcmp(b64,"Qmlu"));
+    uint8_t wav[44]{};writeWavHeader(wav,3200,16000);
+    assert(!memcmp(wav,"RIFF",4)&&!memcmp(wav+8,"WAVEfmt ",8)&&!memcmp(wav+36,"data",4));
+    uint8_t bh[18]={'B','I','N','V','1',0, 4,0, 12,0, 24,0, 9,0, 0x40,0x1f,0,0};
+    VoiceHeader vh;assert(vh.parse(bh)&&vh.expr==Expr::Love&&vh.userLen==12&&vh.replyLen==24&&vh.cmdLen==9&&vh.pcmBytes==8000);
+    bh[14]=1;assert(!vh.parse(bh)); // odd PCM byte count rejected
+    VoiceAction va;
+    assert(parseVoiceCommand("timer:300",va)&&va.kind==VoiceAction::Kind::TimerSet&&va.a==300);
+    assert(parseVoiceCommand("alarm:on:6:30",va)&&va.kind==VoiceAction::Kind::AlarmOn&&va.a==6&&va.b==30);
+    assert(parseVoiceCommand("pomo:start",va)&&va.kind==VoiceAction::Kind::PomoStart);
+    assert(parseVoiceCommand("bright:45",va)&&va.kind==VoiceAction::Kind::Bright&&va.a==45);
+    assert(parseVoiceCommand("vol:0",va)&&va.kind==VoiceAction::Kind::Volume&&va.a==0);
+    assert(parseVoiceCommand("theme:3",va)&&va.kind==VoiceAction::Kind::Theme&&va.a==3);
+    assert(parseVoiceCommand("style:2",va)&&va.kind==VoiceAction::Kind::Style&&va.a==2);
+    assert(parseVoiceCommand("night:on",va)&&va.kind==VoiceAction::Kind::NightOn);
+    assert(parseVoiceCommand("water:45",va)&&va.kind==VoiceAction::Kind::Water&&va.a==45);
+    assert(parseVoiceCommand("weather:refresh",va)&&va.kind==VoiceAction::Kind::WeatherRefresh);
+    assert(!parseVoiceCommand("timer:10",va)&&!parseVoiceCommand("alarm:on:25:00",va)&&!parseVoiceCommand("exec:rm",va));
+    ui.ai=ai;strcpy(ui.voiceReply,"Ok luôn sếp ơi! Mình đã đặt hẹn giờ 5 phút và đổi màu biển sâu rồi nhé.");
+    for(int vm=0;vm<=5;vm++){
+      ui.voiceMode=vm;ui.voiceLevel=65;ui.voiceSec=3;ui.voiceTick=vm;
+      ui.pose=Pose();ui.pose.expr=vm==1?Expr::Listening:vm==2?Expr::Thinking:vm==3?Expr::Happy:Expr::Neutral;
+      ui.pose.talk=vm==3?70:0;
+      run(Page::Voice,vm==3?"voice.ppm":nullptr);
+    }
+    ui.ai={};
   }
   const char *names[]={"neutral","happy","sad","surprised","love","yawn","sleepy","sleep"};
   for(int e=0;e<8;e++){

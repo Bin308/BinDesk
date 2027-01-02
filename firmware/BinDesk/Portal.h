@@ -8,8 +8,9 @@
 #include "DeskTools.h"
 #include "Settings.h"
 #include "WifiPicker.h"
+#include "VoiceProto.h"
 namespace Portal {
-enum class Event { Idle, Busy, UpToDate, Settings, Wifi, Rotate, Desk, Display, Beep, Staged, Failed, Close };
+enum class Event { Idle, Busy, UpToDate, Settings, Wifi, Rotate, Desk, Display, Ai, Beep, Staged, Failed, Close };
 std::atomic<Event> action{Event::Idle};
 std::atomic<bool> accepting{false};
 httpd_handle_t server=nullptr;
@@ -17,11 +18,12 @@ bool direct=false;
 char pin[12]{},ssid[33]{},password[64]{},error[96]{},info[96]{};
 Bin::DeskSettings desk{};
 Bin::DevicePrefs dev{};
+Bin::AiSettings ai{};
 int brightness=65;
 int failures=0;
 // The HTTP task exchanges requests with the UI task through action. Only
 // the UI task reads or changes device settings, including on-screen edits.
-char settings[352]{},patch[225]{};
+char settings[640]{},patch[360]{};
 int previewVolume=0;
 enum class Result { Saved, Invalid, Failed };
 Result result=Result::Failed;
@@ -31,11 +33,14 @@ void complete(Result status){
 }
 void readSettings(){
   snprintf(settings,sizeof settings,
-    "DESK\t%s\t%.6f\t%.6f\t%d\t%u\t%u\t%u\t%u\t%d\t%u\t%u\t%u\nDISP\t%d\t%u\t%u\t%u\t%s",
+    "DESK\t%s\t%.6f\t%.6f\t%d\t%u\t%u\t%u\t%u\t%d\t%u\t%u\t%u\n"
+    "DISP\t%d\t%u\t%u\t%u\t%s\n"
+    "AI\t%s\t%d\t%u\t%u\t%s",
     desk.city,double(desk.lat),double(desk.lon),int(desk.alarmOn),unsigned(desk.alarmHour),
     unsigned(desk.alarmMin),unsigned(desk.waterMins),unsigned(desk.restMins),int(desk.nightOn),
     unsigned(desk.nightStart),unsigned(desk.nightEnd),unsigned(desk.nightLight),brightness,
-    unsigned(dev.volume),unsigned(dev.theme),unsigned(dev.homeStyle),info);
+    unsigned(dev.volume),unsigned(dev.theme),unsigned(dev.homeStyle),info,
+    ai.url,ai.token[0]?1:0,unsigned(ai.persona),unsigned(ai.voice),ai.custom);
   complete(Result::Saved);
 }
 esp_err_t reply(httpd_req_t* r,const char *msg,const char *status="200 OK",bool html=false){
@@ -130,7 +135,7 @@ esp_err_t handle(httpd_req_t *r){
   if(r->method==HTTP_GET)return apply(r,Event::Settings,settings);
   size_t n=r->content_len;
   bool upload=!strcmp(r->uri,"/ota");
-  char data[225]{};
+  char data[360]{};
   if(!upload&&(!n||n>=sizeof data||!receive(r,(uint8_t*)data,n)||strlen(data)!=n))
     return reply(r,"Dữ liệu không hợp lệ","400 Bad Request");
   if(!strcmp(r->uri,"/scan")&&direct)return scanNetworks(r,data);
@@ -154,9 +159,10 @@ esp_err_t handle(httpd_req_t *r){
     if(!previewVolume)return reply(r,"Âm lượng 0% – đang tắt tiếng.");
     return apply(r,Event::Beep,"Đã phát âm thử trên Bin.");
   }
-  if(!strcmp(r->uri,"/display")||!strcmp(r->uri,"/desk")){
+  if(!strcmp(r->uri,"/display")||!strcmp(r->uri,"/desk")||!strcmp(r->uri,"/ai")){
     strlcpy(patch,data,sizeof patch);
     if(!strcmp(r->uri,"/display"))return apply(r,Event::Display,"Đã lưu cài đặt hiển thị và âm lượng.");
+    if(!strcmp(r->uri,"/ai"))return apply(r,Event::Ai,"Đã lưu cài đặt trợ lý AI.");
     return apply(r,Event::Desk,"Đã lưu cài đặt tiện ích.");
   }
   if(upload||(!direct&&!strcmp(r->uri,"/check"))){

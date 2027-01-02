@@ -29,6 +29,7 @@ jobs:
           arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core install esp32:esp32@3.2.0 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           node tests/relay.mjs
+          python tests/server_test.py
       - name: Build and validate
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}

@@ -16,6 +16,7 @@
 #include "Sound.h"
 #include "Portal.h"
 #include "Weather.h"
+#include "Voice.h"
 #include "App.h"
 
 void setup(){Desk::begin();}

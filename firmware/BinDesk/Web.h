@@ -4,7 +4,7 @@ static const char PORTAL[] PROGMEM=R"HTML(<!doctype html>
 <html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bin Desk</title>
 <style>
-*{box-sizing:border-box}body{background:#11152b;color:#f2f5ff;margin:0 auto;padding:22px 16px 56px;max-width:540px;font:16px/1.5 system-ui,sans-serif}header{display:flex;align-items:center;gap:13px;margin:5px 2px 25px}header b{font-size:25px;letter-spacing:-1px}header small{margin-left:auto}small,p{color:#bdc7e8}i{display:block;position:relative;width:49px;height:45px;background:#242d49;border-radius:15px}i:before{content:'';position:absolute;left:12px;top:10px;width:7px;height:15px;background:#83f5d7;border-radius:8px;box-shadow:18px 0 #83f5d7}i:after{content:'';position:absolute;left:19px;top:24px;width:8px;height:5px;border:2px solid #83f5d7;border-top:none;border-radius:0 0 12px 12px}section{border-radius:22px;background:#202642;padding:20px;margin:0 0 15px}h2{font-size:20px;margin:0 0 12px}p{font-size:15px;margin:8px 0 14px}label{display:block;font-size:14px;margin:12px 0 6px}input,select,button{display:block;border:0;font:inherit;width:100%;border-radius:12px;padding:12px;color:inherit;background:#11172f}input[type=checkbox]{width:20px;height:20px;margin:0;flex:none;accent-color:#8cf2d8}input[type=range]{padding:0;background:none;accent-color:#8cf2d8}input:focus,select:focus{outline:2px solid #7be4d2}.pair{display:flex;gap:8px}.pair>*{flex:1;min-width:0}.chk{display:flex;align-items:center;gap:10px;margin:12px 0 6px;font-size:15px}.sw{display:flex;gap:8px;margin:8px 0 4px}.sw button{margin:0;padding:8px 6px;font-size:13px;border-radius:10px;background:#151c35;color:#f2f5ff;border:2px solid transparent}.sw button[aria-pressed=true]{border-color:#8cf2d8}button{background:#8cf2d8;color:#10182b;font-weight:650;cursor:pointer;margin:14px 0 0}button:disabled{opacity:.55;cursor:wait}input[type=file]{font-size:14px}summary{cursor:pointer}details{margin:15px 0 0}a,output{color:#95f7dd}output:not(:empty){position:sticky;display:block;bottom:10px;padding:14px 17px;border-radius:14px;background:#334266;box-shadow:0 4px 30px #1118;font-size:15px;overflow-wrap:anywhere}#code{letter-spacing:6px;text-align:center;font:550 22px monospace}#code::placeholder{color:#727d9c}progress{width:100%;accent-color:#81f0d1;margin:15px 0 0}button.secondary{background:#3c456b;color:white}footer{text-align:center;font-size:13px;color:#a6b4de} [hidden]{display:none!important}
+*{box-sizing:border-box}body{background:#11152b;color:#f2f5ff;margin:0 auto;padding:22px 16px 56px;max-width:540px;font:16px/1.5 system-ui,sans-serif}header{display:flex;align-items:center;gap:13px;margin:5px 2px 25px}header b{font-size:25px;letter-spacing:-1px}header small{margin-left:auto}small,p{color:#bdc7e8}i{display:block;position:relative;width:49px;height:45px;background:#242d49;border-radius:15px}i:before{content:'';position:absolute;left:12px;top:10px;width:7px;height:15px;background:#83f5d7;border-radius:8px;box-shadow:18px 0 #83f5d7}i:after{content:'';position:absolute;left:19px;top:24px;width:8px;height:5px;border:2px solid #83f5d7;border-top:none;border-radius:0 0 12px 12px}section{border-radius:22px;background:#202642;padding:20px;margin:0 0 15px}h2{font-size:20px;margin:0 0 12px}p{font-size:15px;margin:8px 0 14px}label{display:block;font-size:14px;margin:12px 0 6px}input,select,textarea,button{display:block;border:0;font:inherit;width:100%;border-radius:12px;padding:12px;color:inherit;background:#11172f}textarea{resize:vertical;min-height:68px}input[type=checkbox]{width:20px;height:20px;margin:0;flex:none;accent-color:#8cf2d8}input[type=range]{padding:0;background:none;accent-color:#8cf2d8}input:focus,select:focus,textarea:focus{outline:2px solid #7be4d2}.pair{display:flex;gap:8px}.pair>*{flex:1;min-width:0}.chk{display:flex;align-items:center;gap:10px;margin:12px 0 6px;font-size:15px}.sw{display:flex;gap:8px;margin:8px 0 4px}.sw button{margin:0;padding:8px 6px;font-size:13px;border-radius:10px;background:#151c35;color:#f2f5ff;border:2px solid transparent}.sw button[aria-pressed=true]{border-color:#8cf2d8}button{background:#8cf2d8;color:#10182b;font-weight:650;cursor:pointer;margin:14px 0 0}button:disabled{opacity:.55;cursor:wait}input[type=file]{font-size:14px}summary{cursor:pointer}details{margin:15px 0 0}a,output{color:#95f7dd}output:not(:empty){position:sticky;display:block;bottom:10px;padding:14px 17px;border-radius:14px;background:#334266;box-shadow:0 4px 30px #1118;font-size:15px;overflow-wrap:anywhere}#code{letter-spacing:6px;text-align:center;font:550 22px monospace}#code::placeholder{color:#727d9c}progress{width:100%;accent-color:#81f0d1;margin:15px 0 0}button.secondary{background:#3c456b;color:white}footer{text-align:center;font-size:13px;color:#a6b4de} [hidden]{display:none!important}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .row h2{margin:0}.row button{width:auto;margin:0;padding:9px 13px;font-size:14px;color:#95f7dd;background:#2d3a55}
 #scanNote{margin:9px 0 12px;font-size:14px}
@@ -71,6 +71,17 @@ fieldset{border:0;padding:0;margin:0;min-width:0}fieldset:disabled{display:none}
 <div><label for="nEnd">Đến (giờ)</label><input id="nEnd" type="number" min="0" max="23" value="6"></div>
 <div><label for="nLight">Sáng (%)</label><input id="nLight" type="number" min="5" max="50" value="12"></div></div>
 <button id="saveDesk" class="secondary">Lưu tiện ích</button></fieldset></section>
+<section id="aiSec"><h2>Trợ lý AI &amp; Tính cách</h2>
+<fieldset id="aiFields" disabled>
+<label for="aiUrl">Địa chỉ máy chủ AI</label>
+<input id="aiUrl" maxlength="95" placeholder="http://192.168.1.x:8787" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+<label for="aiTok">Mã truy cập (tùy chọn) · <small id="aiTokNote">Chưa đặt</small></label>
+<input id="aiTok" type="password" maxlength="63" placeholder="Để trống = giữ nguyên, nhập - để xóa" autocomplete="off">
+<div class="pair"><div><label for="aiPersona">Vai trò / Tính cách</label><select id="aiPersona"><option value="0">Ngoan hiền</option><option value="1">Lầy lội</option><option value="2">Trợ lý gọn</option><option value="3">Động viên</option><option value="4">Tùy chỉnh</option></select></div>
+<div><label for="aiVoice">Giọng đọc</label><select id="aiVoice"><option value="0">Nữ (Hoài My)</option><option value="1">Nam (Nam Minh)</option></select></div></div>
+<label for="aiCustom">Mô tả tính cách tùy chỉnh (tối đa 150 ký tự)</label>
+<textarea id="aiCustom" maxlength="150" placeholder="VD: Lầy lội kiểu bạn thân, hay gọi mình là sếp, thích bàn chuyện in 3D..."></textarea>
+<button id="saveAi" class="secondary">Lưu trợ lý AI</button></fieldset></section>
 <section><h2>Cập nhật qua Wi-Fi</h2>
 <p>Dùng tệp có đuôi <b>_OTA.bin</b>. Giữ nguồn điện ổn định và xác nhận trên màn hình Bin.</p>
 <input id="file" aria-label="Tệp cập nhật" type="file" accept=".bin"><button id="upload">Gửi bản cập nhật</button>
@@ -157,7 +168,7 @@ function permitScan(){
  if(!el('wifi').hidden)scan()
 }
 function lockSettings(){
- baseline=null;el('deskFields').disabled=el('displayFields').disabled=true;
+ baseline=null;el('deskFields').disabled=el('displayFields').disabled=el('aiFields').disabled=true;
  el('foot').textContent='Bin Desk · ES3C40P';
 }
 el('code').oninput=()=>{
@@ -222,11 +233,47 @@ function savePatch(path,values){
  send(path,changes.join('\t'),()=>{baseline[path]=values})
 }
 el('saveDesk').onclick=()=>{try{savePatch('desk',deskValues())}catch(e){message(e.message)}};
+function aiValues(){
+ const u=el('aiUrl').value.trim().replace(/\/+$/,'');
+ if(u&&!/^https?:\/\/[^/\s:]+/.test(u))throw Error('Địa chỉ máy chủ AI phải bắt đầu bằng http:// hoặc https://');
+ const c=el('aiCustom').value.trim().replace(/[\t\r\n]+/g,' ');
+ if(new TextEncoder().encode(c).length>159)throw Error('Mô tả tính cách tối đa 159 byte.');
+ return [u,el('aiTok').value.trim(),el('aiPersona').value,el('aiVoice').value,c]
+}
+el('saveAi').onclick=()=>{
+ if(!baseline||!baseline.ai)return message('Cần tải cài đặt trước khi lưu.');
+ try{
+  const cur=aiValues(),base=baseline.ai;
+  const ch=[
+   cur[0]===base[0]?'':(cur[0]||'-'),
+   cur[1],
+   cur[2]===base[2]?'':cur[2],
+   cur[3]===base[3]?'':cur[3],
+   cur[4]===base[4]?'':(cur[4]||'-')
+  ];
+  if(!ch.some(Boolean))return message('Chưa có thay đổi.');
+  send('ai',ch.join('\t'),()=>{
+   const hasTok=cur[1]==='-'?false:(cur[1]?true:baseline.aiHasTok);
+   baseline.ai=[cur[0],'',cur[2],cur[3],cur[4]];
+   baseline.aiHasTok=hasTok;
+   el('aiTok').value='';el('aiTokNote').textContent=hasTok?'Đã lưu mã':'Chưa đặt';
+  })
+ }catch(e){message(e.message)}
+};
 function fillSettings(text){
  const lines=text.split('\n'),f=lines[0].split('\t'),d=(lines[1]||'').split('\t');
  const limits=[[0,1],[0,23],[0,59],[0,180],[0,180],[0,1],[0,23],[0,23],[5,50],[10,100],[0,100],[0,4],[0,2]];
- if(lines.length!==2||f.length!==13||d.length!==6||f[0]!=='DESK'||d[0]!=='DISP'||
+ if((lines.length!==2&&lines.length!==3)||f.length!==13||d.length!==6||f[0]!=='DESK'||d[0]!=='DISP'||
     [...f.slice(4),...d.slice(1,5)].some((v,i)=>!/^\d+$/.test(v)||+v<limits[i][0]||+v>limits[i][1]))throw Error();
+ let aiBase=null,aiHasTok=false;
+ if(lines.length===3){
+  const a=lines[2].split('\t');
+  if(a.length!==6||a[0]!=='AI'||!/^[01]$/.test(a[2])||!/^[0-4]$/.test(a[3])||!/^[01]$/.test(a[4]))throw Error();
+  el('aiUrl').value=a[1];el('aiTok').value='';
+  aiHasTok=a[2]==='1';el('aiTokNote').textContent=aiHasTok?'Đã lưu mã':'Chưa đặt';
+  el('aiPersona').value=a[3];el('aiVoice').value=a[4];el('aiCustom').value=a[5];
+  aiBase=[a[1],'',a[3],a[4],a[5]];
+ }
  el('city').value=f[1];el('lat').value=f[2];el('lon').value=f[3];
  const match=[...el('citySel').options].find(o=>{
   const [city,lat,lon]=o.value.split('|');
@@ -242,9 +289,10 @@ function fillSettings(text){
  el('nightOn').checked=f[9]==='1';el('nStart').value=f[10];el('nEnd').value=f[11];el('nLight').value=f[12];
  el('bright').value=d[1];el('vol').value=d[2];el('themeSel').value=d[3];el('styleSel').value=d[4];
  syncDispLabels();
- baseline={desk:deskValues(),display:displayValues()};
+ baseline={desk:deskValues(),display:displayValues(),ai:aiBase,aiHasTok};
  el('foot').textContent='Bin Desk · '+d[5];
- el('deskFields').disabled=el('displayFields').disabled=false
+ el('deskFields').disabled=el('displayFields').disabled=false;
+ el('aiFields').disabled=!aiBase
 }
 async function loadSettings(){
  const pin=el('code').value,req=loading=new AbortController(),status=el('settingsNote');

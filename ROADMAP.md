@@ -7,8 +7,8 @@ Mỗi giai đoạn là một bản firmware chạy độc lập, thử trên bo 
 | v1.0 | Hoạt động ổn định trên phần cứng | Xong phần mềm (1.0.2), cần thử trên bo |
 | v1.1 | Bin có khuôn mặt và biểu cảm | Đã hoàn thành (1.1.3) |
 | v1.2 | Đồng hồ thông minh để bàn | Đã hoàn thành (1.2.0) |
-| v1.3 | Quản lý và cập nhật từ xa | Đang thử (1.3.0) |
-| v2.0 | Trò chuyện AI bằng giọng nói | Chưa làm |
+| v1.3 | Quản lý và cập nhật từ xa | Đã hoàn thành (1.3.2) |
+| v2.0 | Trợ lý giọng nói AI & tùy biến tính cách | Đang thử (2.0.0) |
 | v2.1 | Trí nhớ và tính cách | Chưa làm |
 | v3.0 | Trợ lý máy tính | Chưa làm |
 | v3.1 | Trợ lý máy in 3D | Chưa làm |
@@ -50,7 +50,13 @@ Mỗi giai đoạn là một bản firmware chạy độc lập, thử trên bo 
 - [ ] Thử trên bo: thanh trượt âm lượng/độ sáng, 5 bảng màu và 3 bố cục trang chính
 
 ## v2.0: Trợ lý giọng nói
-Chạm để nói, nhận diện tiếng Việt, AI qua máy chủ, đọc câu trả lời, biểu cảm khi nghe, suy nghĩ và trả lời, điều khiển tiện ích bằng giọng nói.
+- [x] Chạm nút **Nói** trên màn hình chính để bắt đầu trò chuyện (`Page::Voice`, tự dừng khi ngừng nói nhờ VAD)
+- [x] Nhận diện giọng nói tiếng Việt và kết nối AI qua máy chủ nhẹ [server/bin_server.py](server/bin_server.py) (hỗ trợ Gemini 2.5 Flash và OpenAI)
+- [x] Tùy biến vai trò & tính cách: 4 tính cách có sẵn (*Ngoan hiền*, *Lầy lội*, *Trợ lý gọn*, *Động viên*) + ô mô tả tính cách tự do + chọn giọng nữ/nam
+- [x] Chuyển văn bản thành giọng nói tiếng Việt (Edge-TTS miễn phí hoặc OpenAI TTS) phát trực tiếp ra loa ES8311 kèm nhép miệng theo âm thanh
+- [x] Biểu cảm riêng khi nghe (`Listening`), suy nghĩ (`Thinking`) và trả lời (`Speaking` + biểu cảm AI chọn)
+- [x] Điều khiển tiện ích trên Bin bằng giọng nói (hẹn giờ, Pomodoro, báo thức, độ sáng, âm lượng, bảng màu, bố cục, chế độ đêm, nhắc uống nước/nghỉ mắt, thời tiết)
+- [ ] Thử trên bo thật: ngưỡng VAD micro ES8311, độ mượt streaming PCM loa và tốc độ phản hồi máy chủ AI
 
 ## v2.1: Trí nhớ và tính cách
 Gọi "Bin ơi", ghi nhớ khi được cho phép, tùy chỉnh tính cách và giọng, chủ động chào theo giờ, phản ứng theo ngữ cảnh, quản lý và xóa ký ức.
