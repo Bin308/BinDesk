@@ -6,9 +6,9 @@
 #include "Web.h"
 #include "Github.h"
 #include "DeskTools.h"
-#include "Theme.h"
+#include "Settings.h"
 namespace Portal {
-enum class Event { Idle, Busy, Wifi, Rotate, Desk, Display, Beep, Staged, Failed, Close };
+enum class Event { Idle, Busy, UpToDate, Settings, Wifi, Rotate, Desk, Display, Beep, Staged, Failed, Close };
 std::atomic<Event> action{Event::Idle};
 std::atomic<bool> accepting{false};
 httpd_handle_t server=nullptr;
@@ -18,6 +18,25 @@ Bin::DeskSettings desk{};
 Bin::DevicePrefs dev{};
 int brightness=65;
 int failures=0;
+// The HTTP task exchanges requests with the UI task through action. Only
+// the UI task reads or changes device settings, including on-screen edits.
+char settings[352]{},patch[225]{};
+int previewVolume=0;
+enum class Result { Saved, Invalid, Failed };
+Result result=Result::Failed;
+void complete(Result status){
+  result=status;
+  action=Event::Idle;
+}
+void readSettings(){
+  snprintf(settings,sizeof settings,
+    "DESK\t%s\t%.6f\t%.6f\t%d\t%u\t%u\t%u\t%u\t%d\t%u\t%u\t%u\nDISP\t%d\t%u\t%u\t%u\t%s",
+    desk.city,double(desk.lat),double(desk.lon),int(desk.alarmOn),unsigned(desk.alarmHour),
+    unsigned(desk.alarmMin),unsigned(desk.waterMins),unsigned(desk.restMins),int(desk.nightOn),
+    unsigned(desk.nightStart),unsigned(desk.nightEnd),unsigned(desk.nightLight),brightness,
+    unsigned(dev.volume),unsigned(dev.theme),unsigned(dev.homeStyle),info);
+  complete(Result::Saved);
+}
 esp_err_t reply(httpd_req_t* r,const char *msg,const char *status="200 OK",bool html=false){
   httpd_resp_set_status(r,status);
   httpd_resp_set_type(r,html?"text/html; charset=utf-8":"text/plain; charset=utf-8");
@@ -26,6 +45,16 @@ esp_err_t reply(httpd_req_t* r,const char *msg,const char *status="200 OK",bool 
   httpd_resp_set_hdr(r,"X-Content-Type-Options","nosniff");
   httpd_resp_set_hdr(r,"Referrer-Policy","no-referrer");
   return httpd_resp_sendstr(r,msg);
+}
+esp_err_t apply(httpd_req_t *r,Event event,const char *success){
+  action=event;
+  uint32_t started=millis();
+  while(accepting&&action==event&&millis()-started<4000)delay(5);
+  if(!accepting||action!=Event::Idle)
+    return reply(r,"Chưa xác nhận được. Hãy tải lại cài đặt.","503 Service Unavailable");
+  if(result==Result::Invalid)return reply(r,"Cài đặt không hợp lệ.","400 Bad Request");
+  if(result==Result::Failed)return reply(r,event==Event::Beep?"Không phát được âm thử.":"Không lưu được cài đặt.","500 Internal Server Error");
+  return reply(r,success);
 }
 bool receive(httpd_req_t *r,uint8_t* buf,size_t n){
   while(n){int got=httpd_req_recv(r,(char*)buf,n);if(got<=0)return false;
@@ -87,22 +116,9 @@ esp_err_t handle(httpd_req_t *r){
   if(!accepting)return ESP_FAIL;
   if(r->method==HTTP_GET){
     if(!strcmp(r->uri,"/mode"))return reply(r,direct?"ap":"lan");
-    if(!strcmp(r->uri,"/desk")){
-      char out[192];
-      snprintf(out,sizeof out,"DESK\t%s\t%.4f\t%.4f\t%d\t%u\t%u\t%u\t%u\t%d\t%u\t%u\t%u",
-        desk.city,double(desk.lat),double(desk.lon),int(desk.alarmOn),
-        unsigned(desk.alarmHour),unsigned(desk.alarmMin),
-        unsigned(desk.waterMins),unsigned(desk.restMins),
-        int(desk.nightOn),unsigned(desk.nightStart),unsigned(desk.nightEnd),unsigned(desk.nightLight));
-      return reply(r,out);
-    }
-    if(!strcmp(r->uri,"/display")){
-      char out[160];
-      snprintf(out,sizeof out,"DISP\t%d\t%u\t%u\t%u\t%s",
-        brightness,unsigned(dev.volume),unsigned(dev.theme),unsigned(dev.homeStyle),info);
-      return reply(r,out);
-    }
-    return reply(r,PORTAL,"200 OK",true);
+    if(!strcmp(r->uri,"/desk")||!strcmp(r->uri,"/display"))
+      return reply(r,"Hãy tải lại trang quản lý.","404 Not Found");
+    if(strcmp(r->uri,"/settings"))return reply(r,PORTAL,"200 OK",true);
   }
   char code[10]{};
   if(httpd_req_get_hdr_value_str(r,"X-Bin-Pin",code,sizeof code)!=ESP_OK||!pin[0]||strcmp(code,pin)){
@@ -110,6 +126,7 @@ esp_err_t handle(httpd_req_t *r){
     reply(r,"Sai PIN hoặc phiên đã đóng.","403 Forbidden");return ESP_FAIL;
   }
   if(action!=Event::Idle||Github::state!=Github::State::Idle){reply(r,"Bin đang bận.","409 Conflict");return ESP_FAIL;}
+  if(r->method==HTTP_GET)return apply(r,Event::Settings,settings);
   size_t n=r->content_len;
   bool upload=!strcmp(r->uri,"/ota");
   char data[225]{};
@@ -131,53 +148,22 @@ esp_err_t handle(httpd_req_t *r){
     timeval tv={t,0};settimeofday(&tv,nullptr);return reply(r,"Đã đồng bộ giờ.");
   }
   if(!strcmp(r->uri,"/rotate")){action=Event::Rotate;return reply(r,"Đã yêu cầu xoay màn hình.");}
-  if(!strcmp(r->uri,"/beep")){action=Event::Beep;return reply(r,"Đã phát âm thử trên Bin.");}
-  if(!strcmp(r->uri,"/display")){
-    char *f[4]{};char *p=data;int nf=0;
-    while(nf<4){f[nf++]=p;char *t=strchr(p,'\t');if(!t)break;*t=0;p=t+1;}
-    if(nf!=4)return reply(r,"Dữ liệu hiển thị không hợp lệ","400 Bad Request");
-    brightness=Bin::clampInt(atoi(f[0]),10,100);
-    Bin::DevicePrefs next=dev;
-    next.volume=uint8_t(Bin::clampInt(atoi(f[1]),0,100));
-    next.theme=uint8_t(atoi(f[2]));
-    next.homeStyle=uint8_t(atoi(f[3]));
-    Bin::clampDevice(next);
-    dev=next;action=Event::Display;
-    return reply(r,"Đã áp dụng màu sắc, độ sáng và âm lượng.");
+  if(!strcmp(r->uri,"/beep")){
+    if(!Bin::readSetting(data,previewVolume,0,100))return reply(r,"Sai âm lượng.","400 Bad Request");
+    if(!previewVolume)return reply(r,"Âm lượng 0% – đang tắt tiếng.");
+    return apply(r,Event::Beep,"Đã phát âm thử trên Bin.");
   }
-  if(!strcmp(r->uri,"/desk")){
-    char *fields[12]{};
-    char *p=data;int nf=0;
-    while(nf<12){
-      fields[nf++]=p;
-      char *t=strchr(p,'\t');
-      if(!t)break;
-      *t=0;p=t+1;
-    }
-    if(nf!=12||!fields[0][0]||strlen(fields[0])>=sizeof(desk.city))
-      return reply(r,"Cài đặt tiện ích không hợp lệ","400 Bad Request");
-    Bin::DeskSettings next=desk;
-    strlcpy(next.city,fields[0],sizeof next.city);
-    next.lat=strtof(fields[1],nullptr);
-    next.lon=strtof(fields[2],nullptr);
-    next.alarmOn=atoi(fields[3])!=0;
-    next.alarmHour=uint8_t(atoi(fields[4]));
-    next.alarmMin=uint8_t(atoi(fields[5]));
-    next.waterMins=uint8_t(atoi(fields[6]));
-    next.restMins=uint8_t(atoi(fields[7]));
-    next.nightOn=atoi(fields[8])!=0;
-    next.nightStart=uint8_t(atoi(fields[9]));
-    next.nightEnd=uint8_t(atoi(fields[10]));
-    next.nightLight=uint8_t(atoi(fields[11]));
-    Bin::clampSettings(next);
-    desk=next;action=Event::Desk;
-    return reply(r,"Đã lưu cài đặt tiện ích.");
+  if(!strcmp(r->uri,"/display")||!strcmp(r->uri,"/desk")){
+    strlcpy(patch,data,sizeof patch);
+    if(!strcmp(r->uri,"/display"))return apply(r,Event::Display,"Đã lưu cài đặt hiển thị và âm lượng.");
+    return apply(r,Event::Desk,"Đã lưu cài đặt tiện ích.");
   }
   if(upload||(!direct&&!strcmp(r->uri,"/check"))){
     Event expected=Event::Idle;
     if(!accepting||!action.compare_exchange_strong(expected,Event::Busy))return ESP_FAIL;
     Ota::percent=0;
     const char *err=upload?Ota::stage(n,[&](uint8_t*p,size_t len){return receive(r,p,len);},false):download(data);
+    if(err&&!strcmp(err,Github::UP_TO_DATE)){action=Event::UpToDate;return reply(r,err);}
     if(err){strlcpy(error,err,sizeof error);reply(r,err,"422 Unprocessable Content");action=Event::Failed;return ESP_FAIL;}
     char out[150];snprintf(out,sizeof out,"Mã %s. Đối chiếu với CONFIRM.txt và xác nhận trên Bin.",Ota::fingerprint);
     auto rc=reply(r,out);action=Event::Staged;return rc;

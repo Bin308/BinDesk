@@ -1,6 +1,11 @@
 name: Bin Desk firmware
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag to publish from main (e.g. v1.3.1). Leave blank for build only.'
+        required: false
+        type: string
   push:
     tags: ['v*']
 permissions:
@@ -20,25 +25,36 @@ jobs:
           python-version: '3.12'
       - name: Install ESP32 and test dependencies
         run: |
-          python -m pip install 'cryptography>=44,<51'
+          python -m pip install 'cryptography>=44,<51' 'playwright>=1.50,<2'
           arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core install esp32:esp32@3.2.0 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           node tests/relay.mjs
       - name: Build and validate
         env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
           BIN_SIGNING_PEM: ${{ secrets.BIN_SIGNING_PEM }}
         run: |
-          python tools/build.py
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            test -f "dist/BinDesk_ES3C40P_${GITHUB_REF_NAME}_OTA.bin"
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then RELEASE_TAG="$GITHUB_REF_NAME"; fi
+          if [[ -n "$RELEASE_TAG" ]]; then
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+            [[ -n "${BIN_SIGNING_PEM//[[:space:]]/}" ]]
           fi
+          python tools/build.py
+          if [[ -n "$RELEASE_TAG" ]]; then
+            test -f "dist/BinDesk_ES3C40P_${RELEASE_TAG}_OTA.bin"
+          fi
+      - name: Test phone settings and OTA upload
+        run: |
+          export BROWSER_BIN="$(command -v google-chrome)"
+          test -x "$BROWSER_BIN"
+          python tests/web.py
       - uses: actions/upload-artifact@v4
         with:
           name: BinDesk-ES3C40P
           path: dist/*
           if-no-files-found: error
   release:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != '')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -48,7 +64,17 @@ jobs:
         with:
           name: BinDesk-ES3C40P
           path: dist
-      - name: Publish to this private repository
+      - name: Publish validated firmware
         env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "Bin Desk $GITHUB_REF_NAME" --generate-notes
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            RELEASE_TAG="$GITHUB_REF_NAME"
+            target=(--verify-tag)
+          else
+            target=(--target "$GITHUB_SHA")
+          fi
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          test -f "dist/BinDesk_ES3C40P_${RELEASE_TAG}_OTA.bin"
+          gh release create "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" "${target[@]}" --title "Bin Desk $RELEASE_TAG" --generate-notes

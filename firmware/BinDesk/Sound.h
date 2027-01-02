@@ -11,12 +11,13 @@ bool writeReg(uint8_t r, uint8_t v){
   Wire.beginTransmission(addr); Wire.write(r); Wire.write(v);
   return Wire.endTransmission()==0;
 }
-void setVolume(int v){
+bool setVolume(int v){
   volume=v<0?0:v>100?100:v;
   if(active&&addr){
     uint8_t dac=volume==0?0x00:uint8_t(0x82+volume*0x38/100);
-    writeReg(0x32,dac);
+    return writeReg(0x32,dac);
   }
+  return true;
 }
 int readReg(uint8_t r){
   Wire.beginTransmission(addr);Wire.write(r);
@@ -52,7 +53,7 @@ bool begin(){
     if(!writeReg(pair[0],pair[1])){stop();return false;}
     if(pair[0]==0 || pair[0]==13)delay(12);
   }
-  setVolume(volume);
+  if(!setVolume(volume)){stop();return false;}
   return true;
 }
 int level(){
@@ -120,5 +121,11 @@ bool chime(int kind){
   if(kind==0)return playNotes(remind,2,180,3000);
   if(kind==1)return playNotes(done,3,170,4200);
   return playNotes(alarm,4,170,5200);
+}
+bool preview(int value){
+  if(value<=0)return false;
+  int prev=volume;
+  bool ok=setVolume(value)&&chime(0);
+  return setVolume(prev)&&ok;
 }
 }

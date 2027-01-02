@@ -39,7 +39,7 @@ struct Ui {
        lunar[48]="",status[72]="Chưa kết nối",notice[112]="",details[100]="",digest[24]="",version[24]="",
        latest[20]="",alertTitle[64]="",alertSub[72]="";
   bool online=false,apOpen=false,web=false,touchOk=false,nvs=false,codec=false,flipped=false,paired=false,
-       nightActive=false,alertIsAlarm=false,weatherBusy=false;
+       nightActive=false,alertIsAlarm=false,weatherBusy=false,weatherFailed=false;
   int brightness=65, step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0,shift=0,toolTab=0;
   Pose pose;
   Expr noticeFace=Expr::Neutral, alertFace=Expr::Happy;
@@ -232,7 +232,7 @@ struct Ui {
           if(lunar[0])txt(240+off.x,186+off.y,lunar,font18,ice);
           if(!touchOk)txt(240+off.x,216+off.y,"Lỗi cảm ứng",font15,pink);
           else if(latest[0]){snprintf(b,sizeof b,"Có bản mới %s",latest);txt(240+off.x,216+off.y,b,font15,pink);}
-          else if(weather.valid){
+          else if(weather.valid&&!weatherFailed){
             snprintf(b,sizeof b,"%s · %d C · %s · Độ ẩm %d%%",desk.city,weather.temp,weather.desc,weather.humidity);
             txt(240+off.x,216+off.y,b,font15,softWhite);
           }else txt(240+off.x,216+off.y,status,font15,muted);
@@ -244,7 +244,7 @@ struct Ui {
           if(dev.homeStyle==0){
             if(!touchOk)txt(338+off.x,197+off.y,"Lỗi cảm ứng",font15,pink);
             else if(latest[0]){snprintf(b,sizeof b,"Có bản mới %s",latest);txt(338+off.x,197+off.y,b,font15,pink);}
-            else if(weather.valid){
+            else if(weather.valid&&!weatherFailed){
               snprintf(b,sizeof b,"%s · %d C · %s",desk.city,weather.temp,weather.desc);
               txt(338+off.x,197+off.y,b,font15,softWhite);
             }else txt(338+off.x,197+off.y,status,font15,muted);
@@ -286,10 +286,10 @@ struct Ui {
           txt(dx+8,112,"C",font22,ice,-1);
           txt(272,96,weather.desc,font22,white,-1);
           snprintf(b,sizeof b,"Thấp %d / Cao %d C",weather.lo,weather.hi);txt(272,132,b,font15,lavender,-1);
-          snprintf(b,sizeof b,"Độ ẩm  %d%%",weather.humidity);txt(272,160,b,font15,ice,-1);
+          snprintf(b,sizeof b,weatherFailed?"%d%% · Dữ liệu cũ":"Độ ẩm  %d%%",weather.humidity);txt(272,160,b,font15,ice,-1);
         }else{
-          txt(240,118,weatherBusy?"Đang tải thời tiết...":"Chưa có dữ liệu thời tiết",font22,lavender);
-          txt(240,154,online?"Chạm Làm mới để thử lại":"Kết nối Wi-Fi để xem thời tiết",font15,muted);
+          txt(240,118,weatherBusy?"Đang tải thời tiết...":weatherFailed?"Chưa tải được thời tiết":"Chưa có dữ liệu thời tiết",font22,lavender);
+          if(!weatherBusy)txt(240,154,online?"Chạm Làm mới để thử lại":"Kết nối Wi-Fi để xem thời tiết",font15,muted);
         }
         g.box(16,210,448,74,18,panel);
         txt(240,234,date,font18,softWhite);
@@ -317,11 +317,11 @@ struct Ui {
           button(16,232,290,timer.running?"Tạm dừng":"Bắt đầu",true,50);
           button(318,232,146,"Đặt lại",false,50);
         }else{
-          const char *st=alarm.snoozeSec>0?"Đang báo lại sau ít phút":desk.alarmOn?"Báo thức hằng ngày đang bật":"Báo thức đang tắt";
+          const char *st=alarm.snoozeAt!=0?"Đang báo lại sau ít phút":desk.alarmOn?"Báo thức hằng ngày đang bật":"Báo thức đang tắt";
           txt(240,80,st,font18,desk.alarmOn?ice:lavender);
           snprintf(b,sizeof b,"%02d:%02d",desk.alarmHour,desk.alarmMin);
           txt(240,136,b,font56,desk.alarmOn?softWhite:muted);
-          const char *adj[]={"Giờ -","Giờ +","Phút -","Phút +"};
+          const char *adj[]={"Giờ -","Giờ +","-1 phút","+1 phút"};
           for(int i=0;i<4;i++)button(40+i*102,178,94,adj[i],false,38);
           button(16,232,448,desk.alarmOn?"Tắt báo thức":"Bật báo thức",!desk.alarmOn,50);
         }

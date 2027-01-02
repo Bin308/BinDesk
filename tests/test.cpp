@@ -1,5 +1,6 @@
 #include "../firmware/BinDesk/Screen.h"
 #include "../firmware/BinDesk/Package.h"
+#include "../firmware/BinDesk/Settings.h"
 #include <cassert>
 #include <algorithm>
 #include <vector>
@@ -119,6 +120,35 @@ int main(){
     Lunar::canChiYear(l.year,cc,sizeof cc);assert(strcmp(cc,"Đinh Mùi")==0);
     l=Lunar::convert(26,1,2028);assert(l.day==1&&l.month==1&&l.year==2028&&!l.leap);
   }
+  // Lunar day continuity around the two former day-zero boundaries.
+  for(int y:{2054,2062}){
+    int m=y==2054?5:4,d=y==2054?7:9;
+    auto day=Lunar::convert(d,m,y).day;
+    assert(day>=29&&day<=30&&Lunar::convert(d-1,m,y).day==day-1&&Lunar::convert(d+1,m,y).day==1);
+  }
+  {
+    DeskSettings desk;desk.alarmOn=true;desk.alarmMin=3;
+    char partial[]="Test\t0\t0\t\t\t\t\t45\t\t\t\t";
+    assert(patchDesk(partial,desk)&&desk.lat==0&&desk.lon==0&&desk.alarmOn&&desk.alarmMin==3&&desk.restMins==45);
+    char invalid[]="New\t0\t1\t\t\t256\t\t\t\t\t\t";
+    char badGeo[]="\tnan\t\t\t\t\t\t\t\t\t\t";
+    assert(!patchDesk(invalid,desk)&&!patchDesk(badGeo,desk)&&!strcmp(desk.city,"Test")&&desk.lon==0);
+    DisplaySettings disp;disp.dev.volume=30;
+    char theme[]="\t\t3\t",malformed[]="0\t1\t2\t3",missing[]="70\t2\t2";
+    assert(patchDisplay(theme,disp)&&disp.dev.theme==3&&disp.dev.volume==30&&disp.light==65);
+    assert(!patchDisplay(malformed,disp)&&!patchDisplay(missing,disp)&&disp.light==65);
+    TimerState timer;timer.adjust(-240);timer.toggle(0);
+    timer.toggle(1250);timer.toggle(3000); // paused for 1750 ms
+    assert(!timer.tick(61749)&&timer.remainSec==1&&timer.tick(61750)&&!timer.tick(62750));
+    PomoState pomo;pomo.toggle(0);assert(pomo.tick(1510000)&&pomo.completed==1);
+    AlarmState alarm;assert(alarm.check(15,7,3,desk,1510000));
+    for(auto kind:{AlertKind::Alarm,AlertKind::Timer,AlertKind::Pomo}){
+      assert(pendingAlert(alarm,timer,pomo)==kind);
+      dismiss(kind,alarm,timer,pomo,kind==AlertKind::Alarm,1510000);
+    }
+    assert(pendingAlert(alarm,timer,pomo)==AlertKind::None);
+    assert(!alarm.check(15,7,7,desk,1809999)&&alarm.check(15,7,8,desk,1810000));
+  }
   // Desk utilities: night mode, timer, Pomodoro, alarm, reminders, Open-Meteo JSON, care tiles
   {
     DeskSettings s;clampSettings(s);
@@ -127,20 +157,20 @@ int main(){
     s.nightOn=true;s.nightStart=1;s.nightEnd=5;
     assert(isNightHour(2,s)&&!isNightHour(0,s)&&!isNightHour(5,s));
     TimerState tm;tm.adjust(-240);assert(tm.remainSec==60);
-    tm.toggle();bool rang=false;
-    for(int i=0;i<60;i++)if(tm.tick())rang=true;
+    tm.toggle(0);bool rang=false;
+    for(int i=0;i<60;i++)if(tm.tick((i+1)*1000))rang=true;
     assert(rang&&tm.ringing&&!tm.running&&tm.remainSec==0);
     PomoState pm;
     for(int c=0;c<4;c++){
-      pm.toggle();pm.remainSec=1;assert(pm.tick()&&pm.completed==c+1);
+      pm.ringing=false;pm.remainSec=1;pm.toggle(0);assert(pm.tick(1000)&&pm.completed==c+1);
       assert(pm.phase==(c==3?PomoState::Phase::LongBreak:PomoState::Phase::ShortBreak));
-      pm.toggle();pm.remainSec=1;assert(pm.tick()&&pm.phase==PomoState::Phase::Focus);
+      pm.ringing=false;pm.remainSec=1;pm.toggle(0);assert(pm.tick(1000)&&pm.phase==PomoState::Phase::Focus);
     }
     AlarmState al;s.alarmOn=true;s.alarmHour=7;s.alarmMin=30;
-    assert(al.check(10,7,30,s)&&al.ringing);
-    assert(!al.check(10,7,30,s));
-    al.snooze();assert(!al.ringing&&al.snoozeSec==300);
-    bool snoozed=false;for(int i=0;i<300;i++)if(al.check(10,7,35,s))snoozed=true;
+    assert(al.check(10,7,30,s,0)&&al.ringing);
+    assert(!al.check(10,7,30,s,0));
+    al.snooze(0);assert(!al.ringing&&al.snoozeAt==300000);
+    bool snoozed=false;for(int i=0;i<300;i++)if(al.check(10,7,35,s,(i+1)*1000))snoozed=true;
     assert(snoozed&&al.ringing);al.stop();assert(!al.ringing);
     ReminderState rm;s.waterMins=1;s.restMins=2;
     assert(rm.tick(s,true,false)==RemindKind::None);
@@ -199,45 +229,45 @@ int main(){
     Engine m;uint64_t t=1000;m.start(t,7);
     bool blinked=false,looked=false;
     for(;t<61000;t+=20){
-      Pose p=m.update(t,12,true,true);
+      Pose p=m.update(t,false,true,true);
       assert(p.open>=0&&p.open<=100&&abs(p.gx)<=10&&abs(p.gy)<=6&&abs(p.bob)<=2&&p.zz==-1);
       assert(p.expr==Expr::Neutral);
       if(p.open<50)blinked=true;
       if(abs(p.gx)>=3)looked=true;
     }
     assert(blinked&&looked);
-    m.tap(t);assert(m.update(t,12,true,true).expr==Expr::Happy);
-    t+=1200;assert(m.update(t,12,true,true).expr==Expr::Neutral);
+    m.tap(t);assert(m.update(t,false,true,true).expr==Expr::Happy);
+    t+=1200;assert(m.update(t,false,true,true).expr==Expr::Neutral);
     for(int i=0;i<4;i++){t+=150;m.tap(t);}
-    assert(m.update(t,12,true,true).expr==Expr::Surprised);
-    t+=1500;m.pet(t);assert(m.update(t,12,true,true).expr==Expr::Love);
-    t+=3000;m.upset(t);assert(m.update(t,12,true,true).expr==Expr::Sad);
+    assert(m.update(t,false,true,true).expr==Expr::Surprised);
+    t+=1500;m.pet(t);assert(m.update(t,false,true,true).expr==Expr::Love);
+    t+=3000;m.upset(t);assert(m.update(t,false,true,true).expr==Expr::Sad);
     // Daytime: drowsy after 3 minutes, yawns, asleep after 20.
     t+=4000;m.wake(t);uint64_t from=t;bool yawned=false,drowsy=false;
     for(;t<from+19*Engine::minute;t+=20){
-      Expr e=m.update(t,12,true,true).expr;
+      Expr e=m.update(t,false,true,true).expr;
       if(t<from+2*Engine::minute)assert(e!=Expr::Sleepy&&e!=Expr::Sleep);
       if(e==Expr::Sleepy)drowsy=true;
       if(e==Expr::Yawn)yawned=true;
       assert(e!=Expr::Sleep);
     }
     assert(drowsy&&yawned);
-    for(;t<from+21*Engine::minute;t+=20)m.update(t,12,true,true);
-    Pose p=m.update(t,12,true,true);
+    for(;t<from+21*Engine::minute;t+=20)m.update(t,false,true,true);
+    Pose p=m.update(t,false,true,true);
     assert(m.asleep&&p.expr==Expr::Sleep&&p.zz>=0&&p.zz<30&&p.gx==0&&p.gy==0);
-    m.wake(t);assert(!m.asleep&&m.update(t,12,true,true).expr==Expr::Surprised);
+    m.wake(t);assert(!m.asleep&&m.update(t,false,true,true).expr==Expr::Surprised);
     // Night: asleep after 5 minutes.
     t+=1000;m.wake(t);from=t;
-    for(;t<from+4*Engine::minute;t+=20)assert(m.update(t,23,true,true).expr!=Expr::Sleep);
-    for(;t<from+6*Engine::minute;t+=20)m.update(t,23,true,true);
+    for(;t<from+4*Engine::minute;t+=20)assert(m.update(t,true,true,true).expr!=Expr::Sleep);
+    for(;t<from+6*Engine::minute;t+=20)m.update(t,true,true,true);
     assert(m.asleep);
-    m.tap(t);assert(!m.asleep&&m.update(t,23,true,true).expr==Expr::Surprised);
+    m.tap(t);assert(!m.asleep&&m.update(t,true,true,true).expr==Expr::Surprised);
     // Offline with a saved network: an occasional sad look, never when unconfigured.
     Engine a,b;a.start(0,3);b.start(0,3);bool sad=false;
     for(uint64_t u=0;u<100000;u+=20){
       a.lastTouch=b.lastTouch=u;
-      if(a.update(u,12,false,true).expr==Expr::Sad)sad=true;
-      assert(b.update(u,12,false,false).expr!=Expr::Sad);
+      if(a.update(u,false,false,true).expr==Expr::Sad)sad=true;
+      assert(b.update(u,false,false,false).expr!=Expr::Sad);
     }
     assert(sad);
     // Looking at a touch point is clamped.

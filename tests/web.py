@@ -14,7 +14,7 @@ with sync_playwright() as pw:
  browser=pw.chromium.launch(executable_path=os.environ.get('BROWSER_BIN'),args=['--no-sandbox','--disable-gpu','--disable-dev-shm-usage'])
  for mode in ['ap','lan']:
   page=browser.new_page(viewport={'width':360,'height':820})
-  errors=[];posted=[];scans=[]
+  errors=[];posted=[];scans=[];reads=[];fail_save=[True]
   page.on("pageerror",lambda err: errors.append(str(err)))
   from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
   from threading import Thread
@@ -25,6 +25,14 @@ with sync_playwright() as pw:
     self.send_header("Content-Length",str(len(body)));self.end_headers()
     self.wfile.write(body)
    def do_GET(self):
+    if self.path=="/settings":
+     reads.append(self.headers.get("X-Bin-Pin"))
+     if reads[-1]!='012346':return self.answer(b"Wrong PIN",status=403)
+     if len(reads)==2:return self.answer(b"Unavailable",status=503)
+     if len(reads)==3:return self.answer(b"DESK\ttruncated")
+     return self.answer(("DESK\tHuế\t16.4637\t107.5909\t1\t6\t3\t45\t60\t1\t20\t6\t8\n"
+                         "DISP\t75\t30\t2\t1\tES3C40P").encode())
+    if self.path in ("/display","/desk"):errors.append("legacy config read")
     if self.path=="/mode":return self.answer(mode.encode())
     self.answer(page_src.encode(),"text/html")
    def do_POST(self):
@@ -33,8 +41,11 @@ with sync_playwright() as pw:
     if self.path=='/scan':
      scans.append(post)
      if post[1]!='012346':return self.answer(b"Wrong PIN",status=403)
-     return self.answer(b'' if len(scans)==3 else networks)
+     return self.answer(b'' if len(scans)==2 else networks)
     posted.append(post)
+    if self.path=='/display' and fail_save:
+     fail_save.pop()
+     return self.answer(b"NVS error",status=500)
     self.answer(b"OK")
   srv=ThreadingHTTPServer(("127.0.0.1",0),Handler)
   Thread(target=srv.serve_forever,daemon=True).start()
@@ -45,15 +56,24 @@ with sync_playwright() as pw:
   assert page.evaluate("document.documentElement.scrollWidth <= 360")
   page.click('#clock');assert not posted
   page.fill('#code','01234')
+  assert not reads and page.is_disabled('#saveDesk') and page.is_disabled('#saveDisp')
   if mode=='ap':
    page.click('#rescan');assert not scans
-   page.fill('#code','012345')
-   page.wait_for_function("document.querySelector('#scanNote').textContent.includes('PIN sai')")
-   assert len(scans)==1 and not page.locator('#nets button').count()
+  page.fill('#code','012345')
+  page.wait_for_function("document.querySelector('#settingsNote').textContent.includes('PIN sai')")
+  assert not scans and not page.locator('#nets button').count()
   page.fill('#code','012346')
+  for count in [2,3]:
+   page.wait_for_selector('#retry')
+   assert len(reads)==count and page.is_disabled('#saveDesk') and page.is_disabled('#saveDisp')
+   page.click('#retry')
+  page.wait_for_function("document.querySelector('#saveDesk').matches(':enabled')")
+  assert reads==['012345','012346','012346','012346']
+  assert page.input_value('#alarmTime')=='06:03' and page.is_checked('#alarmOn')
+  assert page.input_value('#vol')=='30' and page.input_value('#bright')=='75'
   if mode=='ap':
    page.wait_for_selector('#nets button')
-   assert scans[-1]==('scan','012346',b'1') and len(scans)==2
+   assert scans[-1]==('scan','012346',b'1') and len(scans)==1
    assert page.locator('#nets bdi').all_text_contents()==['Wi-Fi Bàn','Khách','a'*32,'<img src=x onerror=alert(1)>']
    assert not page.locator('#nets img').count()
    assert page.evaluate("document.documentElement.scrollWidth <= 360")
@@ -76,14 +96,34 @@ with sync_playwright() as pw:
    page.locator('#nets button').first.click();page.fill('#pass','abc12345');page.click('#join')
    page.wait_for_function("document.querySelector('output').textContent==='OK'")
    assert posted.pop()==('wifi','012346','Wi-Fi Bàn\nabc12345'.encode())
+  def expect_post(button,path,body,expected="OK"):
+   page.click('#'+button)
+   page.wait_for_function("document.querySelector('output').textContent==='"+expected+"'")
+   assert posted.pop()==(path,'012346',body)
+  page.select_option('#restM','30')
+  expect_post('saveDesk','desk',b'\t'*7+b'30'+b'\t'*4)
+  page.select_option('#themeSel','4')
+  expect_post('saveDisp','display',b'\t\t4\t',"NVS error")
+  expect_post('saveDisp','display',b'\t\t4\t')
+  page.select_option('#citySel','')
+  page.fill('#lat','');page.fill('#lon','0')
+  page.click('#saveDesk');assert not posted
+  page.fill('#lat','0')
+  expect_post('saveDesk','desk',b'\t0\t0'+b'\t'*9)
+  for volume in ['90','0']:
+   page.locator('#vol').evaluate("(el,v)=>{el.value=v; el.dispatchEvent(new Event('input'))}",volume)
+   expect_post('beepBtn','beep',volume.encode())
+  if mode=='lan':
+   page.click('#remote summary')
+   expect_post('check','check',b'github')
   page.set_input_files('#file',usb);page.click('#upload')
   page.wait_for_function("document.querySelector('output').textContent.includes('USB')")
   assert not posted
   page.set_input_files('#file',ota);page.click('#upload')
   page.wait_for_function("document.querySelector('output').textContent==='OK'")
   assert posted.pop()==('ota','012346',ota.read_bytes())
-  assert len(scans)==(4 if mode=='ap' else 0)
+  assert len(scans)==(3 if mode=='ap' else 0)
   assert not errors,errors
   page.close();srv.shutdown();srv.server_close()
  browser.close()
- print("AP/LAN, PIN, auto scan, sorting, hostile SSID, refresh, hidden SSID, UTF-8 Wi-Fi and OTA passed.")
+ print("AP/LAN, PIN, read retry, partial save, NVS failure, zero coordinates, speaker preview, auto scan, sorting, hostile SSID, refresh, hidden SSID, UTF-8 Wi-Fi and OTA passed.")

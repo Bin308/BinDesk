@@ -40,80 +40,101 @@ inline bool isNightHour(int hour,const DeskSettings &s){
   if(s.nightStart>s.nightEnd)return hour>=s.nightStart||hour<s.nightEnd;
   return hour>=s.nightStart&&hour<s.nightEnd;
 }
-struct TimerState {
-  int presetSec=300, remainSec=300;
+// All durations use monotonic milliseconds, independent of NTP and frame rate.
+struct Countdown {
+  int remainSec;
   bool running=false, ringing=false;
+  uint64_t due=0,pausedMs=0;
+  explicit Countdown(int sec):remainSec(sec){}
+  void setDuration(int sec){
+    remainSec=sec;running=ringing=false;due=pausedMs=0;
+  }
+  bool expired(uint64_t now){
+    if(!running)return false;
+    if(now<due){remainSec=int((due-now+999)/1000);return false;}
+    running=false;remainSec=0;due=0;return true;
+  }
+  void toggle(uint64_t now){
+    if(ringing)return;
+    if(running){
+      if(now>=due)return;  // expiration is handled by the event loop
+      pausedMs=due-now;remainSec=int((pausedMs+999)/1000);running=false;
+    }else{
+      due=now+(pausedMs?pausedMs:uint64_t(remainSec)*1000);
+      pausedMs=0;running=true;
+    }
+  }
+};
+struct TimerState : Countdown {
+  int presetSec=300;
+  TimerState():Countdown(300){}
   void adjust(int deltaSec){
-    if(running)return;
+    if(running||ringing)return;
     presetSec+=deltaSec;
     if(presetSec<60)presetSec=60;
     if(presetSec>99*60)presetSec=99*60;
-    remainSec=presetSec;ringing=false;
+    reset();
   }
-  void toggle(){
-    if(ringing){ringing=false;remainSec=presetSec;running=false;return;}
-    if(remainSec<=0)remainSec=presetSec;
-    running=!running;
+  void toggle(uint64_t now){
+    if(!running&&!ringing&&remainSec<=0)reset();
+    Countdown::toggle(now);
   }
-  void reset(){running=false;ringing=false;remainSec=presetSec;}
-  bool tick(){
-    if(!running)return false;
-    if(remainSec>0)remainSec--;
-    if(remainSec==0){running=false;ringing=true;return true;}
-    return false;
+  void reset(){setDuration(presetSec);}
+  bool tick(uint64_t now){
+    if(!expired(now))return false;
+    ringing=true;return true;
   }
 };
-struct PomoState {
+struct PomoState : Countdown {
   enum class Phase : uint8_t { Focus, ShortBreak, LongBreak };
   static constexpr int focusSec=25*60, shortSec=5*60, longSec=15*60;
   Phase phase=Phase::Focus;
-  int remainSec=focusSec, completed=0;
-  bool running=false, ringing=false;
+  int completed=0;
+  PomoState():Countdown(focusSec){}
   static int durationFor(Phase p){
     return p==Phase::Focus?focusSec:p==Phase::ShortBreak?shortSec:longSec;
   }
   const char *label()const{
     return phase==Phase::Focus?"Tập trung":phase==Phase::ShortBreak?"Nghỉ ngắn":"Nghỉ dài";
   }
-  void toggle(){ringing=false;running=!running;}
-  void reset(){running=false;ringing=false;phase=Phase::Focus;remainSec=focusSec;completed=0;}
+  void reset(){phase=Phase::Focus;completed=0;setDuration(focusSec);}
   void nextPhase(bool countComplete){
-    running=false;ringing=false;
     if(phase==Phase::Focus){
       if(countComplete)completed++;
-      phase=(completed>0&&completed%4==0)?Phase::LongBreak:Phase::ShortBreak;
-    }else{
-      phase=Phase::Focus;
-    }
-    remainSec=durationFor(phase);
+      phase=(countComplete&&completed%4==0)?Phase::LongBreak:Phase::ShortBreak;
+    }else phase=Phase::Focus;
+    setDuration(durationFor(phase));
   }
-  bool tick(){
-    if(!running)return false;
-    if(remainSec>0)remainSec--;
-    if(remainSec==0){
-      nextPhase(true);
-      ringing=true;
-      return true;
-    }
-    return false;
+  bool tick(uint64_t now){
+    if(!expired(now))return false;
+    nextPhase(true);ringing=true;return true;
   }
 };
 struct AlarmState {
-  int lastDay=-1, snoozeSec=0;
+  int lastDay=-1;
+  uint64_t snoozeAt=0;
   bool ringing=false;
-  bool check(int yday,int hour,int min,const DeskSettings &s){
-    if(snoozeSec>0){
-      if(--snoozeSec==0){ringing=true;return true;}
-    }
-    if(!s.alarmOn||hour<0||yday<0)return false;
-    if(hour==s.alarmHour&&min==s.alarmMin&&lastDay!=yday){
-      lastDay=yday;snoozeSec=0;ringing=true;return true;
+  bool check(int day,int hour,int minute,const DeskSettings &s,uint64_t now){
+    if(!s.alarmOn){stop();return false;}
+    if(snoozeAt&&now>=snoozeAt){snoozeAt=0;ringing=true;return true;}
+    if(day>=0&&hour==s.alarmHour&&minute==s.alarmMin&&lastDay!=day){
+      lastDay=day;snoozeAt=0;ringing=true;return true;
     }
     return false;
   }
-  void snooze(){ringing=false;snoozeSec=5*60;}
-  void stop(){ringing=false;snoozeSec=0;}
+  void snooze(uint64_t now){ringing=false;snoozeAt=now+300000;}
+  void stop(){ringing=false;snoozeAt=0;}
 };
+// Each source keeps its own pending flag until that particular alert is dismissed.
+enum class AlertKind : uint8_t {None,Alarm,Timer,Pomo,Water,Rest};
+inline AlertKind pendingAlert(const AlarmState &a,const TimerState &t,const PomoState &p){
+  return a.ringing?AlertKind::Alarm:t.ringing?AlertKind::Timer:p.ringing?AlertKind::Pomo:AlertKind::None;
+}
+inline void dismiss(AlertKind kind,AlarmState &a,TimerState &t,PomoState &p,bool snooze,uint64_t now){
+  if(kind==AlertKind::Alarm){if(snooze)a.snooze(now);else a.stop();}
+  if(kind==AlertKind::Timer)t.ringing=false;
+  if(kind==AlertKind::Pomo)p.ringing=false;
+}
 enum class RemindKind : uint8_t { None, Water, Rest };
 struct ReminderState {
   int waterSec=0, restSec=0;
@@ -192,6 +213,7 @@ inline bool parseOpenMeteo(const char *json,WeatherData &out){
 }
 inline void formatMmSs(int sec,char *out,size_t n){
   if(sec<0)sec=0;
+  if(sec>5999)sec=5999;
   snprintf(out,n,"%02d:%02d",sec/60,sec%60);
 }
 }

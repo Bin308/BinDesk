@@ -23,9 +23,9 @@ Chỉ cho phép ghép hoặc đổi khóa bằng tệp cục bộ và xác nhậ
 
 Giữ verifyRollbackLater khi nâng Arduino. Arduino mặc định có thể xác nhận bản OTA quá sớm. Khoảng 6,5 giây sau lần khởi động thử, Bin kiểm tra cảm ứng, bộ nhớ, NVS, flash và khả năng mở giao diện thiết lập nếu chưa cấu hình mạng. Không yêu cầu Internet. Cần thử lỗi khởi động và quay lại bản trước trên bo thử. Chỉ kiểm tra phần mềm chưa thể xác nhận đường khôi phục trên thiết bị.
 
-## Phát hành riêng tư
+## Phát hành qua GitHub Actions
 
-Sửa đồng thời BIN_VERSION và BIN_RELEASE trong firmware/BinDesk/Version.h. Số phiên bản bằng major × 10000 + minor × 100 + patch. Workflow GitHub Actions chỉ chạy khi chọn Run workflow hoặc đẩy tag dạng v1.0.1 khớp phiên bản. Chạy thủ công tạo artifact. Đẩy tag tạo bản phát hành trong kho riêng tư.
+Sửa đồng thời BIN_VERSION và BIN_RELEASE trong firmware/BinDesk/Version.h. Số phiên bản bằng major × 10000 + minor × 100 + patch. Có thể đẩy tag dạng v1.3.1 khớp phiên bản hoặc chọn **Actions → Bin Desk firmware → Run workflow**. Trên nhánh main, để trống `release_tag` để chỉ tạo gói kiểm thử. Nhập đúng tag mới (ví dụ `v1.3.1`) để tạo tag và phát hành sau khi kiểm thử đạt. Kho công khai sẽ có bản phát hành công khai. Phát hành yêu cầu khóa ký cố định trong `BIN_SIGNING_PEM`.
 
 Khi thiếu khóa ký, mỗi lần build dùng khóa dùng một lần trong bộ nhớ. Bản tiếp theo cần người dùng kiểm tra CONFIRM.txt và ghép lại qua OTA cục bộ. Để giữ khóa ổn định, tạo khóa P-256 trên máy riêng và lưu ngoài thư mục Git.
 
