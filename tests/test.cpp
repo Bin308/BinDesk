@@ -1,4 +1,5 @@
 #include "../firmware/BinDesk/Conversation.h"
+#include "../firmware/BinDesk/GeminiLive.h"
 #include "../firmware/BinDesk/Screen.h"
 #include "../firmware/BinDesk/Package.h"
 #include "../firmware/BinDesk/Settings.h"
@@ -137,7 +138,74 @@ static void testConversation(){
   assert(session.turns[0].question[0]==0&&session.turns[3].answer[0]==0);
   puts("Voice: idle gate, onset, pause, cutoff, holdoff, bounded context, escaping and exit passed.");
 }
+static void testGeminiLive(){
+  using namespace Bin::Live;
+  // 1. RFC 6455 encode + masked/unmasked + fragmented + interleaved Ping + Close frame decoding
+  uint8_t rx[2048]{}, msgBuf[2048]{}, frame[512]{};
+  WsReader r;r.init(rx,sizeof rx,msgBuf,sizeof msgBuf);
+  const uint8_t mask[4]={0x12,0x34,0x56,0x78};
+  const char *hello="{\"setupComplete\":{}}";
+  size_t flen=wsEncodeFrame(OP_TEXT,reinterpret_cast<const uint8_t*>(hello),strlen(hello),mask,frame,sizeof frame);
+  assert(flen==strlen(hello)+6);
+  // Feed split across two reads to verify streaming boundary handling
+  assert(r.append(frame,5));
+  WsMessage out;assert(r.next(out)==0);
+  assert(r.append(frame+5,flen-5)&&r.next(out)==1);
+  assert(out.opcode==OP_TEXT&&out.len==strlen(hello)&&!memcmp(out.data,hello,out.len));
+
+  // Unmasked fragmented server binary JSON with an interleaved Ping control frame
+  const char *part1="{\"serverContent\":{\"turn";
+  const char *part2="Complete\":true}}";
+  uint8_t f1[64]{0x02,uint8_t(strlen(part1))}; // FIN=0, OP_BIN
+  memcpy(f1+2,part1,strlen(part1));
+  uint8_t ping[6]{0x89,4,'p','i','n','g'};     // FIN=1, OP_PING
+  uint8_t f2[64]{0x80,uint8_t(strlen(part2))}; // FIN=1, OP_CONT
+  memcpy(f2+2,part2,strlen(part2));
+  uint8_t closeF[8]{0x88,6,0x03,0xF0,'b','a','d','!'}; // 1008 + "bad!"
+  assert(r.append(f1,2+strlen(part1))&&r.append(ping,sizeof ping)&&r.append(f2,2+strlen(part2))&&r.append(closeF,sizeof closeF));
+  assert(r.next(out)==1&&out.opcode==OP_PING&&out.len==4&&!memcmp(out.data,"ping",4));
+  assert(r.next(out)==1&&out.opcode==OP_BIN&&!strcmp(reinterpret_cast<const char*>(out.data),"{\"serverContent\":{\"turnComplete\":true}}"));
+  assert(r.next(out)==1&&out.opcode==OP_CLOSE&&out.closeCode==1008&&!strcmp(reinterpret_cast<const char*>(out.data),"bad!"));
+  assert(r.next(out)==0);
+
+  // 2. Gemini Live setup, audio chunk, audioStreamEnd, toolResponse builders
+  AiSettings ai;
+  char livePatch[]="gemini-live\tAIzaLiveKey\t1\t1\t";
+  assert(patchAi(livePatch,ai)&&!strcmp(ai.url,"gemini-live")&&isGeminiUrl(ai.url)&&aiConfigured(ai));
+  std::vector<char> setup(8192),sys(2048),esc(4096);
+  size_t slen=buildLiveSetup("gemini-live-1",ai,"Lầy lội \"vui tính\"\nthích in 3D","Gio 18:00",
+                             setup.data(),setup.size(),sys.data(),sys.size(),esc.data(),esc.size());
+  assert(slen>200&&strstr(setup.data(),"models/gemini-live-1")&&strstr(setup.data(),"\"voiceName\":\"Puck\"")
+         &&strstr(setup.data(),"\"bin_cmd\"")&&strstr(setup.data(),"\"outputAudioTranscription\""));
+  uint8_t rawPcm[6]={1,2,3,4,5,6};
+  char jbuf[512]{};
+  assert(buildAudioChunk(rawPcm,sizeof rawPcm,jbuf,sizeof jbuf)>0
+         &&strstr(jbuf,"\"audio\":{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"AQIDBAUG\"}"));
+  assert(buildAudioEnd(jbuf,sizeof jbuf)>0&&strstr(jbuf,"\"audioStreamEnd\":true"));
+  assert(buildToolResponse("call_1","bin_cmd",true,jbuf,sizeof jbuf)>0
+         &&strstr(jbuf,"\"id\":\"call_1\"")&&strstr(jbuf,"\"result\":\"ok\""));
+
+  // 3. Incoming serverContent + audio inlineData + transcriptions + toolCall parsing
+  const char *srvMsg=
+    "{\"serverContent\":{\"modelTurn\":{\"parts\":["
+    "{\"inlineData\":{\"mimeType\":\"audio/pcm;rate=24000\",\"data\":\"AQIDBA==\"}},"
+    "{\"inlineData\":{\"mimeType\":\"audio/pcm;rate=24000\",\"data\":\"BQYHCA==\"}}"
+    "]},\"inputTranscription\":{\"text\":\"B\\u1eadt \\u0111\\u00e8n\"},"
+    "\"outputTranscription\":{\"text\":\"Ok lu\\u00f4n!\"},\"turnComplete\":true},"
+    "\"toolCall\":{\"functionCalls\":[{\"id\":\"tc_9\",\"name\":\"bin_cmd\",\"args\":{\"cmd\":\"bright:80\"}}]}}";
+  LiveEvent ev;uint8_t pcmOut[32]{};
+  parseLiveEvent(srvMsg,ev,pcmOut,sizeof pcmOut);
+  assert(ev.turnComplete&&!ev.interrupted&&ev.pcmBytes==8&&pcmOut[0]==1&&pcmOut[7]==8);
+  assert(!strcmp(ev.inputText,"Bật đèn")&&!strcmp(ev.outputText,"Ok luôn!"));
+  assert(ev.hasToolCall&&!strcmp(ev.toolId,"tc_9")&&!strcmp(ev.toolName,"bin_cmd")&&!strcmp(ev.toolCmd,"bright:80"));
+  char sub[16]{};
+  appendTranscript(sub,sizeof sub,"Xin chào ");
+  appendTranscript(sub,sizeof sub,"Việt Nam!");
+  assert(strstr(sub,"Xin chào")&&strlen(sub)<sizeof sub);
+  puts("Gemini Live: RFC 6455 framing, fragments, ping/close, setup, PCM chunks, transcripts and toolCall passed.");
+}
 int main(){
+  testGeminiLive();
   testConversation();
   testPicker();
   assert(axisMask(255,255)==0);

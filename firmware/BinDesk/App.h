@@ -334,7 +334,9 @@ void listenTurn(){
     conversation.close();Sound::stop();
     ui.voiceMode=5;ui.pose.expr=Expr::Sad;return;
   }
-  ui.voiceMode=1;ui.pose.expr=Expr::Listening;
+  bool isLive=!strcmp(ui.ai.url,"gemini-live");
+  ui.voiceMode=isLive?2:1;
+  ui.pose.expr=isLive?Expr::Thinking:Expr::Listening;
 }
 void openVoice(){
   if(!ui.online){notify("Cần kết nối Wi-Fi","Mở Cài đặt > Wi-Fi để nối mạng",4);return;}
@@ -840,7 +842,7 @@ void tick(){
   if(ui.page==Page::Voice&&conversation.running){
     Voice::State vs=Voice::state.load();
     if(vs==Voice::State::Ended||vs==Voice::State::Idle){home();return;}
-    if((vs==Voice::State::Speaking||vs==Voice::State::Done)&&Voice::cmdPending.exchange(false)){
+    if((vs==Voice::State::Thinking||vs==Voice::State::Speaking||vs==Voice::State::Done)&&Voice::cmdPending.exchange(false)){
       executeVoiceCommands(Voice::cmdText);
     }
     int mode=vs==Voice::State::Listening?1:vs==Voice::State::Thinking?2:
@@ -865,7 +867,7 @@ void tick(){
         strlcpy(ui.voiceReply,Voice::error,sizeof ui.voiceReply);
         ui.pose=Bin::Pose();ui.pose.expr=Expr::Sad;
       }else if(mode==1){
-        ui.pose=Bin::Pose();ui.pose.expr=Expr::Listening;autoClose=0;
+        ui.pose=Bin::Pose();ui.pose.expr=Expr::Listening;ui.voiceDetected=false;ui.voiceSec=30;autoClose=0;
       }else if(mode==2){
         ui.pose=Bin::Pose();ui.pose.expr=Expr::Thinking;autoClose=0;
       }
@@ -887,6 +889,7 @@ void tick(){
     }else if(mode==3&&now>=nextVoiceAnim){
       nextVoiceAnim=now+65;ui.voiceTick++;
       ui.pose.talk=Voice::speakLevel.load();
+      if(strcmp(ui.voiceReply,Voice::replyText))strlcpy(ui.voiceReply,Voice::replyText,sizeof ui.voiceReply);
       paint=true;
     }else if(mode==4&&conversation.takeNext(now)){
       if(gest.down)gest.consumed=true;

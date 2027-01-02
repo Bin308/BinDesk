@@ -8,8 +8,9 @@ Mỗi giai đoạn là một bản firmware chạy độc lập, thử trên bo 
 | v1.1 | Bin có khuôn mặt và biểu cảm | Đã hoàn thành (1.1.3) |
 | v1.2 | Đồng hồ thông minh để bàn | Đã hoàn thành (1.2.0) |
 | v1.3 | Quản lý và cập nhật từ xa | Đã hoàn thành (1.3.2) |
-| v2.0 | Trợ lý giọng nói AI & tùy biến tính cách | Đã có v2.0.5 |
-| v2.1 | Trò chuyện nhiều lượt, nhớ trong phiên | Chờ thử trên bo (2.1.0) |
+| v2.0 | Trợ lý giọng nói AI & tùy biến tính cách | Đã hoàn thành (2.0.5) |
+| v2.1 | Trò chuyện nhiều lượt, nhớ trong phiên | Đã hoàn thành (2.1.2) |
+| v2.2 | Gemini Live thời gian thực (WebSocket PCM) | Đã có v2.2.0 |
 | v3.0 | Trợ lý máy tính | Chưa làm |
 | v3.1 | Trợ lý máy in 3D | Chưa làm |
 | v4.0 | Hệ sinh thái hoàn chỉnh | Chưa làm |

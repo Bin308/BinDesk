@@ -409,7 +409,8 @@ struct Ui {
         button(365,8,98,"Về",false,42);
         face(240,108,1,pose);
         if(voiceMode>=1&&voiceMode<=4){
-          txt(273,29,voiceMode==1?"Micro bật":"Micro tắt",font15,voiceMode==1?ice:muted);
+          bool isLive=!strcmp(ai.url,"gemini-live");
+          txt(273,29,voiceMode==1?(isLive?"Live · Mic bật":"Micro bật"):(isLive?"Live · Mic tắt":"Micro tắt"),font15,voiceMode==1?ice:muted);
         }
         if(voiceMode==1){
           if(!voiceDetected&&voiceReply[0]){
@@ -434,7 +435,7 @@ struct Ui {
           button(16,252,212,"Kết thúc");
           button(242,252,222,voiceDetected?"Gửi ngay":"Thu ngay",true);
         }else if(voiceMode==2){
-          txt(240,182,"Bin đang suy nghĩ...",font22,lavender);
+          txt(240,182,!strcmp(ai.url,"gemini-live")?"Gemini Live đang xử lý...":"Bin đang suy nghĩ...",font22,lavender);
           for(int i=0;i<3;i++)g.dot(216+i*24,218,(voiceTick%3==i)?7:4,(voiceTick%3==i)?ice:lightPanel);
           button(120,252,240,"Kết thúc");
         }else if(voiceMode==3){

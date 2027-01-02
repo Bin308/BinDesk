@@ -74,7 +74,7 @@ fieldset{border:0;padding:0;margin:0;min-width:0}fieldset:disabled{display:none}
 <section id="aiSec"><h2>Trợ lý AI &amp; Tính cách</h2>
 <fieldset id="aiFields" disabled>
 <label for="aiMode">Chế độ kết nối</label>
-<select id="aiMode"><option value="gemini">Gemini trực tiếp (Miễn phí, không cần máy chủ)</option><option value="server">Máy chủ riêng (bin_server.py)</option></select>
+<select id="aiMode"><option value="gemini-live">Gemini Live (Nhanh 1–2s · Miễn phí)</option><option value="gemini">Gemini chuẩn (Ổn định · Miễn phí)</option><option value="server">Máy chủ riêng (bin_server.py)</option></select>
 <div id="aiUrlBox" hidden><label for="aiUrl">Địa chỉ máy chủ AI</label>
 <input id="aiUrl" maxlength="95" placeholder="http://192.168.1.x:8787" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></div>
 <label for="aiTok"><span id="aiTokLbl">Gemini API Key (miễn phí tại aistudio.google.com/apikey)</span> · <small id="aiTokNote">Chưa đặt</small></label>
@@ -236,7 +236,7 @@ function savePatch(path,values){
 }
 el('saveDesk').onclick=()=>{try{savePatch('desk',deskValues())}catch(e){message(e.message)}};
 const syncAiMode=()=>{
- const gm=el('aiMode').value==='gemini';
+ const m=el('aiMode').value,gm=m==='gemini'||m==='gemini-live';
  el('aiUrlBox').hidden=gm;
  el('aiTokLbl').textContent=gm?'Gemini API Key (miễn phí tại aistudio.google.com/apikey)':'Mã truy cập máy chủ (tùy chọn)';
  el('aiTok').placeholder=gm?'Dán khóa AIza... (để trống = giữ nguyên, nhập - để xóa)':'Để trống = giữ nguyên, nhập - để xóa';
@@ -250,8 +250,8 @@ const syncAiCount=()=>{
 };
 el('aiCustom').oninput=syncAiCount;syncAiCount();
 function aiValues(){
- const gm=el('aiMode').value==='gemini';
- const u=gm?'gemini':el('aiUrl').value.trim().replace(/\/+$/,'');
+ const m=el('aiMode').value,gm=m==='gemini'||m==='gemini-live';
+ const u=gm?m:el('aiUrl').value.trim().replace(/\/+$/,'');
  if(!gm&&u&&!/^https?:\/\/[^/\s:]+/.test(u))throw Error('Địa chỉ máy chủ AI phải bắt đầu bằng http:// hoặc https://');
  return [u,el('aiTok').value.trim(),el('aiPersona').value,el('aiVoice').value,'']
 }
@@ -295,14 +295,14 @@ function fillSettings(text){
  const a=pick('AI').split('\t');
  if(a.length>=6&&/^[01]$/.test(a[2])&&/^[0-4]$/.test(a[3])&&/^[01]$/.test(a[4])){
   const isSrv=a[1].startsWith('http://')||a[1].startsWith('https://');
-  el('aiMode').value=isSrv?'server':'gemini';
+  el('aiMode').value=isSrv?'server':(a[1]==='gemini-live'?'gemini-live':'gemini');
   el('aiUrl').value=isSrv?a[1]:'';
   el('aiTok').value='';
   aiHasTok=a[2]==='1';
   el('aiPersona').value=a[3];el('aiVoice').value=a[4];
   aiBase=[a[1],'',a[3],a[4],''];
  }else{
-  el('aiMode').value='gemini';el('aiUrl').value='';el('aiTok').value='';
+  el('aiMode').value='gemini-live';el('aiUrl').value='';el('aiTok').value='';
   el('aiPersona').value='0';el('aiVoice').value='0';
  }
  syncAiMode();

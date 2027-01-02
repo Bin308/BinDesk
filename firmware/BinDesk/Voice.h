@@ -14,6 +14,7 @@
 #include <time.h>
 #include "Sound.h"
 #include "Conversation.h"
+#include "LiveClient.h"
 namespace Voice {
 enum class State : uint8_t { Idle, Listening, Thinking, Speaking, Done, Failed, Ended };
 std::atomic<State> state{State::Idle};
@@ -98,8 +99,10 @@ inline void playPcm(const int16_t *pcm,size_t totalSamples,uint32_t sampleRate,i
 
 inline int geminiChatIdx=0;
 inline int geminiTtsIdx=0;
+inline int geminiLiveIdx=0;
 inline uint16_t deadChatMask=0;
 inline uint16_t deadTtsMask=0;
+inline uint16_t deadLiveMask=0;
 inline uint32_t lastKeyHash=0;
 
 inline uint32_t fnvHash(const char *s){
@@ -116,7 +119,7 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
   if(!job.ai.token[0])return "Chưa nhập Gemini API key";
   if(time(nullptr)<1735689600)return "Bin chưa đồng bộ giờ, thử lại sau vài giây";
   uint32_t kh=fnvHash(job.ai.token);
-  if(kh!=lastKeyHash){lastKeyHash=kh;deadChatMask=0;deadTtsMask=0;geminiChatIdx=0;geminiTtsIdx=0;}
+  if(kh!=lastKeyHash){lastKeyHash=kh;deadChatMask=0;deadTtsMask=0;deadLiveMask=0;geminiChatIdx=0;geminiTtsIdx=0;geminiLiveIdx=0;}
   ttsNote[0]=0;
   // 1. Build JSON request for Gemini Flash in PSRAM (supports up to 16 KB persona).
   size_t customLen=job.longPrompt?strlen(job.longPrompt):strlen(job.ai.custom);
@@ -348,8 +351,326 @@ inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job)
   return nullptr;
 }
 
+inline void playLivePcmChunk(const int16_t *in24,size_t n24,int scale,
+                             int16_t rem[3],size_t &remCount){
+  if(!n24||scale<=0||!Sound::active)return;
+  int16_t blk[303]{}, out16[202]{}, stereo[404]{};
+  size_t off=0;
+  while(off<n24&&!stopReq.load()&&!cancelReq.load()){
+    size_t copy=min(size_t(300)-remCount,n24-off);
+    if(remCount)memcpy(blk,rem,remCount*sizeof(int16_t));
+    memcpy(blk+remCount,in24+off,copy*sizeof(int16_t));
+    off+=copy;
+    size_t total=remCount+copy;
+    size_t usable=(total/3)*3;
+    remCount=total-usable;
+    if(remCount)memcpy(rem,blk+usable,remCount*sizeof(int16_t));
+    if(!usable)continue;
+    size_t n16=Bin::resample24kTo16k(blk,usable,out16,202);
+    int peak=0;
+    for(size_t i=0;i<n16;i++){
+      int32_t v=(int32_t(out16[i])*scale)/100;
+      if(v>32767)v=32767;else if(v<-32768)v=-32768;
+      stereo[2*i]=stereo[2*i+1]=int16_t(v);
+      int a=abs(int(v));if(a>peak)peak=a;
+    }
+    speakLevel=min(100,peak/180);
+    size_t written=0;
+    if(i2s_channel_write(Sound::stream.txChan(),stereo,n16*4,&written,150)!=ESP_OK)break;
+  }
+}
+
+// Persistent real-time WebSocket session for Gemini Live (BidiGenerateContent).
+// Streams 16 kHz mic PCM up as you speak and plays 24 kHz PCM chunks as they arrive.
+inline const char *runGeminiLive(const Job &job){
+  if(!job.ai.token[0])return "Chưa nhập Gemini API key";
+  if(time(nullptr)<1735689600)return "Bin chưa đồng bộ giờ, thử lại sau vài giây";
+  uint32_t kh=fnvHash(job.ai.token);
+  if(kh!=lastKeyHash){lastKeyHash=kh;deadChatMask=0;deadTtsMask=0;deadLiveMask=0;geminiChatIdx=0;geminiTtsIdx=0;geminiLiveIdx=0;}
+
+  constexpr size_t pcmInBytes=Bin::VoiceGate::maxSamples*sizeof(int16_t);
+  constexpr size_t pcmOutCap=128*1024;
+  constexpr size_t chunkJsonCap=24*1024;
+  int16_t *pcmIn=(int16_t*)ps_malloc(pcmInBytes);
+  uint8_t *pcmOut=(uint8_t*)ps_malloc(pcmOutCap);
+  char *chunkJson=(char*)ps_malloc(chunkJsonCap);
+  if(!pcmIn||!pcmOut||!chunkJson){
+    free(pcmIn);free(pcmOut);free(chunkJson);
+    return "Thiếu PSRAM chạy Gemini Live";
+  }
+
+  LiveWs::Client ws;
+  static const char *liveModels[]={
+    "gemini-live-1",
+    "gemini-4-live",
+    "gemini-2.5-flash-native-audio-preview-12-2025",
+    "gemini-2.5-flash-native-audio-preview-09-2025"
+  };
+  constexpr int liveCount=int(sizeof(liveModels)/sizeof(liveModels[0]));
+  if(deadLiveMask==((1u<<liveCount)-1u))deadLiveMask=0;
+
+  char wsPath[220];
+  snprintf(wsPath,sizeof wsPath,
+    "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=%s",
+    job.ai.token);
+
+  size_t customLen=job.longPrompt?strlen(job.longPrompt):strlen(job.ai.custom);
+  size_t sysCap=customLen+1024;
+  size_t escCap=sysCap*2+64;
+  size_t setupCap=escCap+2048;
+  bool connected=false;
+  const char *err="Không kết nối được Gemini Live";
+  uint64_t connT0=esp_timer_get_time();
+
+  for(int attempt=0;attempt<liveCount&&!connected&&!cancelReq.load();attempt++){
+    int idx=(geminiLiveIdx+attempt)%liveCount;
+    if(deadLiveMask&(1u<<idx))continue;
+    if(!ws.connect("generativelanguage.googleapis.com",443,wsPath,cancelReq)){
+      if(ws.httpStatus==401||ws.httpStatus==403){
+        snprintf(errDetail,sizeof errDetail,"Gemini Live từ chối khóa API (HTTP %d)",ws.httpStatus);
+        err=errDetail;break;
+      }
+      if(ws.httpStatus>0){
+        snprintf(errDetail,sizeof errDetail,"Gemini Live lỗi kết nối (HTTP %d)",ws.httpStatus);
+        err=errDetail;
+      }
+      continue;
+    }
+    char *setupBuf=(char*)ps_malloc(setupCap);
+    char *sysBuf=(char*)ps_malloc(sysCap);
+    char *escBuf=(char*)ps_malloc(escCap);
+    size_t setupLen=(setupBuf&&sysBuf&&escBuf)?
+      Bin::Live::buildLiveSetup(liveModels[idx],job.ai,job.longPrompt,job.context,
+                                setupBuf,setupCap,sysBuf,sysCap,escBuf,escCap):0;
+    free(sysBuf);free(escBuf);
+    bool sent=setupLen>0&&ws.sendText(setupBuf,setupLen,cancelReq);
+    free(setupBuf);
+    if(!sent){ws.close(false);continue;}
+
+    uint64_t setupEnd=esp_timer_get_time()+8000ULL*1000ULL;
+    Bin::Live::WsMessage msg;
+    Bin::Live::LiveEvent ev;
+    while(!cancelReq.load()&&esp_timer_get_time()<setupEnd){
+      int pr=ws.poll(msg,cancelReq);
+      if(pr<0){
+        if(ws.closeCode==1008||ws.closeCode==1007||ws.closeCode==1003){
+          deadLiveMask|=(1u<<idx);
+          snprintf(errDetail,sizeof errDetail,"Model Live chưa khả dụng (WS %u)",unsigned(ws.closeCode));
+          err=errDetail;
+        }else if(ws.closeCode){
+          snprintf(errDetail,sizeof errDetail,"Gemini Live đóng kết nối (WS %u)",unsigned(ws.closeCode));
+          err=errDetail;
+        }
+        break;
+      }
+      if(pr==0){vTaskDelay(pdMS_TO_TICKS(10));continue;}
+      if(msg.opcode==Bin::Live::OP_TEXT||msg.opcode==Bin::Live::OP_BIN){
+        Bin::Live::parseLiveEvent(reinterpret_cast<const char*>(msg.data),ev,nullptr,0);
+        if(ev.setupComplete){
+          geminiLiveIdx=idx;
+          connected=true;
+          Serial.printf("Bin Live ready [%s] in %lu ms\n",liveModels[idx],
+            (unsigned long)((esp_timer_get_time()-connT0)/1000));
+          break;
+        }
+      }
+    }
+    if(!connected)ws.close(false);
+  }
+
+  if(!connected){
+    free(pcmIn);free(pcmOut);free(chunkJson);
+    return cancelReq.load()?nullptr:err;
+  }
+
+  // Persistent multi-turn loop over the open WebSocket.
+  int16_t raw[Bin::VoiceGate::frame*2]{};
+  Bin::Live::WsMessage msg;
+  Bin::Live::LiveEvent ev;
+  const char *retErr=nullptr;
+  bool sessionAlive=true;
+
+  while(sessionAlive&&!cancelReq.load()){
+    // Phase A: Listen via ES8311 mic & stream 16 kHz PCM chunks in real time once speech begins.
+    stopReq=false;forceReq=false;
+    recMs=0;micLevel=0;micEnergy=0;micFloor=0;
+    audioBusy=true;
+    if(cancelReq.load()||!Sound::active){audioBusy=false;break;}
+    state=State::Listening;
+    for(int i=0;i<16&&!cancelReq.load();i++){
+      size_t n=0;
+      i2s_channel_read(Sound::stream.rxChan(),raw,sizeof raw,&n,0);
+      if(!n)break;
+    }
+
+    Bin::VoiceGate gate;
+    size_t sentSamples=0;
+    uint64_t began=esp_timer_get_time();
+    int misses=0, pollDiv=0;
+    bool idleExit=false, earlyServerMsg=false;
+
+    while(!stopReq.load()&&!cancelReq.load()){
+      uint32_t elapsed=uint32_t((esp_timer_get_time()-began)/1000);
+      if(gate.expired(elapsed)){idleExit=true;break;}
+      size_t bytes=0;
+      if(i2s_channel_read(Sound::stream.rxChan(),raw,sizeof raw,&bytes,60)!=ESP_OK||bytes!=sizeof raw){
+        if(++misses>=10){retErr="Không đọc được micro";sessionAlive=false;break;}
+        delay(2);continue;
+      }
+      misses=0;
+      if(forceReq.exchange(false)&&!gate.heard)gate.forceStart();
+      bool finished=gate.push(raw,pcmIn);
+      recMs=gate.heard?int(gate.used/16):-int(elapsed);
+      micLevel=min(100,int(24*log10f(1.f+gate.peak)));
+      micEnergy=gate.lastEnergy;
+      micFloor=gate.floor;
+
+      if(gate.heard){
+        // On onset, skip old silent look-back beyond 320 ms (5120 samples) so upload stays crisp.
+        if(sentSamples==0&&gate.used>5120)sentSamples=gate.used-5120;
+        size_t avail=gate.used-sentSamples;
+        if(avail>=1600||finished){
+          while(sentSamples<gate.used&&!cancelReq.load()){
+            size_t take=min(size_t(1600),gate.used-sentSamples);
+            if(take<1600&&!finished)break;
+            size_t jLen=Bin::Live::buildAudioChunk(
+              reinterpret_cast<const uint8_t*>(pcmIn+sentSamples),take*2,chunkJson,chunkJsonCap);
+            if(!jLen||!ws.sendText(chunkJson,jLen,cancelReq)){
+              sessionAlive=false;break;
+            }
+            sentSamples+=take;
+          }
+          if(!sessionAlive)break;
+        }
+      }
+      // Keep WS alive (answer pings) during idle/listening without blocking mic DMA.
+      if(++pollDiv>=5){
+        pollDiv=0;
+        int pr=ws.poll(msg,cancelReq);
+        if(pr<0){sessionAlive=false;break;}
+        if(pr==1&&(msg.opcode==Bin::Live::OP_TEXT||msg.opcode==Bin::Live::OP_BIN)&&gate.heard){
+          earlyServerMsg=true;
+          break;
+        }
+      }
+      if(finished)break;
+    }
+
+    audioBusy=false;micLevel=0;
+    if(cancelReq.load()||idleExit||!sessionAlive)break;
+    if(!gate.heard)break;
+
+    // Flush any tail samples and notify server VAD that the user finished speaking.
+    unsigned target=gate.uploadSamples();
+    if(target>sentSamples){
+      while(sentSamples<target&&!cancelReq.load()){
+        size_t take=min(size_t(1600),target-sentSamples);
+        size_t jLen=Bin::Live::buildAudioChunk(
+          reinterpret_cast<const uint8_t*>(pcmIn+sentSamples),take*2,chunkJson,chunkJsonCap);
+        if(!jLen||!ws.sendText(chunkJson,jLen,cancelReq)){sessionAlive=false;break;}
+        sentSamples+=take;
+      }
+    }
+    if(!sessionAlive||cancelReq.load())break;
+    size_t endLen=Bin::Live::buildAudioEnd(chunkJson,chunkJsonCap);
+    if(!endLen||!ws.sendText(chunkJson,endLen,cancelReq)){sessionAlive=false;break;}
+
+    // Phase B: Receive streaming audio chunks, live subtitles, and bin_cmd tool calls.
+    stopReq=false;
+    userText[0]=replyText[0]=cmdText[0]=ttsNote[0]=0;
+    replyExpr=uint8_t(Bin::Expr::Happy);
+    state=State::Thinking;
+    uint64_t endSpeechAt=esp_timer_get_time();
+    uint64_t lastRxAt=endSpeechAt;
+    bool ampOn=false, gotAudio=false, turnDone=false;
+    int16_t rem[3]{}; size_t remCount=0;
+    if(job.volume<=0)strlcpy(ttsNote,"Loa đang tắt tiếng (âm lượng 0%)",sizeof ttsNote);
+
+    while(!turnDone&&!cancelReq.load()){
+      int pr=earlyServerMsg?1:ws.poll(msg,cancelReq);
+      earlyServerMsg=false;
+      if(pr<0){sessionAlive=false;break;}
+      if(pr==0){
+        uint64_t waitMs=(esp_timer_get_time()-lastRxAt)/1000;
+        if((stopReq.load()&&waitMs>=2500)||waitMs>=18000){
+          if(!stopReq.load())sessionAlive=false;
+          break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(4));
+        continue;
+      }
+      lastRxAt=esp_timer_get_time();
+      if(msg.opcode!=Bin::Live::OP_TEXT&&msg.opcode!=Bin::Live::OP_BIN)continue;
+
+      Bin::Live::parseLiveEvent(reinterpret_cast<const char*>(msg.data),ev,pcmOut,pcmOutCap);
+      if(ev.inputText[0])Bin::Live::appendTranscript(userText,sizeof userText,ev.inputText);
+      if(ev.outputText[0])Bin::Live::appendTranscript(replyText,sizeof replyText,ev.outputText);
+
+      if(ev.hasToolCall){
+        Bin::VoiceAction va;
+        bool valid=Bin::parseVoiceCommand(ev.toolCmd,va);
+        if(valid&&!Bin::endConversation(userText)){
+          strlcpy(cmdText,ev.toolCmd,sizeof cmdText);
+          cmdPending=true;
+        }
+        size_t trLen=Bin::Live::buildToolResponse(ev.toolId,ev.toolName,valid,chunkJson,chunkJsonCap);
+        if(trLen)ws.sendText(chunkJson,trLen,cancelReq);
+      }
+
+      if(ev.pcmBytes>=2&&!stopReq.load()&&!cancelReq.load()&&job.volume>0){
+        if(!ampOn){
+          audioBusy=true;
+          if(cancelReq.load()||!Sound::active){audioBusy=false;break;}
+          state=State::Speaking;
+          digitalWrite(1,LOW);delay(15);
+          ampOn=true;
+          if(!gotAudio){
+            gotAudio=true;
+            Serial.printf("Bin Live first audio %lu ms\n",
+              (unsigned long)((esp_timer_get_time()-endSpeechAt)/1000));
+          }
+        }
+        playLivePcmChunk(reinterpret_cast<const int16_t*>(pcmOut),ev.pcmBytes/2,job.volume,rem,remCount);
+        if(stopReq.load()&&ampOn){
+          int16_t z[320]{};
+          for(int i=0;i<2;i++){size_t w=0;i2s_channel_write(Sound::stream.txChan(),z,sizeof z,&w,40);}
+          delay(35);digitalWrite(1,HIGH);ampOn=false;speakLevel=0;audioBusy=false;
+        }
+      }
+      if(ev.turnComplete||ev.interrupted)turnDone=true;
+    }
+
+    if(ampOn){
+      int16_t z[320]{};
+      for(int i=0;i<3;i++){size_t w=0;i2s_channel_write(Sound::stream.txChan(),z,sizeof z,&w,60);}
+      delay(45);digitalWrite(1,HIGH);ampOn=false;
+    }
+    speakLevel=0;audioBusy=false;
+    if(cancelReq.load())break;
+    if(!sessionAlive){
+      if(!gotAudio&&!replyText[0])retErr="Kết nối Gemini Live bị ngắt, thử lại nhé";
+      break;
+    }
+    if(Bin::endConversation(userText))break;
+    waitAbortable(350);
+  }
+
+  ws.close(!cancelReq.load());
+  free(pcmIn);free(pcmOut);free(chunkJson);
+  return retErr;
+}
+
 inline void voiceTask(void *arg){
   Job *job=static_cast<Job*>(arg);
+  if(!strcmp(job->ai.url,"gemini-live")){
+    const char *lErr=runGeminiLive(*job);
+    delete job;
+    audioBusy=false;
+    if(cancelReq.load())state=State::Idle;
+    else if(!lErr)state=State::Ended;
+    else{strlcpy(error,lErr,sizeof error);state=State::Failed;}
+    vTaskDelete(nullptr);return;
+  }
   constexpr uint32_t maxSamples=Bin::VoiceGate::maxSamples;
   constexpr size_t wavCap=44+maxSamples*2;
   uint8_t *wav=(uint8_t*)ps_malloc(wavCap);
@@ -550,7 +871,7 @@ inline bool start(const Bin::AiSettings &ai,const char *longCustom,const char *c
   State st=state.load();
   if(st==State::Listening||st==State::Thinking||st==State::Speaking)return false;
   if(!Bin::aiConfigured(ai)){
-    strlcpy(error,!strcmp(ai.url,"gemini")?"Chưa nhập Gemini API key":"Chưa cấu hình trợ lý AI",sizeof error);
+    strlcpy(error,Bin::isGeminiUrl(ai.url)?"Chưa nhập Gemini API key":"Chưa cấu hình trợ lý AI",sizeof error);
     state=State::Failed;return false;
   }
   auto *job=new (std::nothrow) Job{};
@@ -580,8 +901,9 @@ inline bool start(const Bin::AiSettings &ai,const char *longCustom,const char *c
   stopReq=false;cancelReq=false;forceReq=false;cmdPending=false;
   micLevel=0;micEnergy=0;micFloor=0;speakLevel=0;recMs=0;
   userText[0]=replyText[0]=cmdText[0]=error[0]=ttsNote[0]=0;
-  audioBusy=true;
-  state=State::Listening;
+  bool isLive=!strcmp(ai.url,"gemini-live");
+  audioBusy=!isLive;
+  state=isLive?State::Thinking:State::Listening;
   if(xTaskCreate(voiceTask,"bin_voice",16384,job,2,nullptr)!=pdPASS){
     delete job;audioBusy=false;strlcpy(error,"Thiếu bộ nhớ thu âm",sizeof error);
     state=State::Failed;return false;
