@@ -165,11 +165,11 @@ struct MemoryStore {
 // Returns 0..4 time slot: Morning (5-10), Noon (11-13), Afternoon (14-17), Evening (18-21), Night (22-4).
 inline int greetingSlot(int hour){
   if(hour<0||hour>23)return -1;
-  if(hour>=5&&hour<=10)return 0;
+  if(hour<5||hour>=22)return 4;
+  if(hour<=10)return 0;
   if(hour<=13)return 1;
   if(hour<=17)return 2;
-  if(hour<=21)return 3;
-  return 4;
+  return 3;
 }
 
 inline Expr greetingFor(int hour,uint8_t persona,char *out,size_t cap){
