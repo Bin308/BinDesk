@@ -279,6 +279,23 @@ int main(){
     assert(patchAi(aiClearTok,ai)&&!ai.token[0]&&ai.persona==4&&!strcmp(ai.url,"http://192.168.1.9:8787"));
     char aiBadUrl[]="ftp://bad\t\t\t\t";
     assert(!patchAi(aiBadUrl,ai));
+    char aiGem[]="gemini\tAIzaFreeTestKey\t\t\t";
+    assert(patchAi(aiGem,ai)&&!strcmp(ai.url,"gemini")&&aiConfigured(ai));
+    ai.token[0]=0;assert(!aiConfigured(ai));
+    // Gemini JSON escape/parse, in-place base64 decode and 24k->16k resampler
+    char esc[64]{};jsonEscape("Hi \"Bin\"\nOK",esc,sizeof esc);assert(!strcmp(esc,"Hi \\\"Bin\\\"\\nOK"));
+    const char *gemResp=
+      "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":"
+      "\"{\\\"user_text\\\":\\\"\\u0110\\u1eb7t h\\u1eb9n gi\\u1edd 5 ph\\u00fat\\\","
+      "\\\"reply\\\":\\\"Ok lu\\u00f4n s\\u1ebfp \\u01a1i!\\\",\\\"expr\\\":\\\"love\\\","
+      "\\\"commands\\\":[\\\"timer:300\\\",\\\"bad:cmd\\\",\\\"theme:1\\\"]}\"}]}}]}";
+    Expr gex=Expr::Neutral;char gu[128]{},gr[128]{},gc[128]{};
+    assert(parseGeminiReply(gemResp,gex,gu,sizeof gu,gr,sizeof gr,gc,sizeof gc));
+    assert(gex==Expr::Love&&!strcmp(gu,"Đặt hẹn giờ 5 phút")&&!strcmp(gr,"Ok luôn sếp ơi!")&&!strcmp(gc,"timer:300\ntheme:1"));
+    uint8_t ipb[32];memcpy(ipb,"SGVsbG8=",8);
+    assert(base64Decode((const char*)ipb,8,ipb,sizeof ipb)==5&&!memcmp(ipb,"Hello",5));
+    int16_t in24[6]={0,100,200,300,400,500},out16[4]{};
+    assert(resample24kTo16k(in24,6,out16,4)==4&&out16[0]==0&&out16[1]==150&&out16[2]==300&&out16[3]==450);
     char b64[32]{};base64Encode((const uint8_t*)"Bin",3,b64,sizeof b64);assert(!strcmp(b64,"Qmlu"));
     uint8_t wav[44]{};writeWavHeader(wav,3200,16000);
     assert(!memcmp(wav,"RIFF",4)&&!memcmp(wav+8,"WAVEfmt ",8)&&!memcmp(wav+36,"data",4));

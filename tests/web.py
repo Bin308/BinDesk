@@ -135,6 +135,11 @@ with sync_playwright() as pw:
   page.select_option('#aiPersona','4');page.fill('#aiCustom','Ngoan hiền thích in 3D');page.fill('#aiTok','-')
   expect_post('saveAi','ai','\t-\t4\t\tNgoan hiền thích in 3D'.encode())
   assert page.locator('#aiTokNote').text_content()=='Chưa đặt' and page.input_value('#aiTok')==''
+  page.select_option('#aiMode','gemini')
+  assert not page.locator('#aiUrlBox').is_visible()
+  page.fill('#aiTok','AIzaFreeKey999')
+  expect_post('saveAi','ai',b'gemini\tAIzaFreeKey999\t\t\t')
+  assert page.locator('#aiTokNote').text_content()=='Đã lưu mã' and page.input_value('#aiTok')==''
   if mode=='lan':
    page.click('#remote summary')
    expect_post('check','check',b'github')

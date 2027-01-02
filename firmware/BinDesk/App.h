@@ -290,7 +290,7 @@ void openVoice(bool autoListen){
   to(Page::Voice);
   ui.voiceReply[0]=ui.voiceUser[0]=0;
   ui.voiceLevel=0;ui.voiceSec=0;ui.voiceTick=0;
-  if(!ui.ai.url[0]){
+  if(!Bin::aiConfigured(ui.ai)){
     ui.voiceMode=0;ui.pose=Bin::Pose();paint=true;return;
   }
   if(autoListen){

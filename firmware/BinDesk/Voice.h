@@ -36,6 +36,185 @@ inline bool readExact(esp_http_client_handle_t c,uint8_t *dst,size_t n){
   return true;
 }
 
+inline size_t readUpTo(esp_http_client_handle_t c,char *dst,size_t cap){
+  size_t used=0;
+  while(used+1<cap&&!cancelReq.load()){
+    int got=esp_http_client_read(c,dst+used,int(cap-1-used));
+    if(got<=0)break;
+    used+=size_t(got);
+  }
+  dst[used]=0;
+  return used;
+}
+
+inline bool writeAll(esp_http_client_handle_t c,const char *src,size_t total){
+  size_t sent=0;
+  while(sent<total&&!cancelReq.load()){
+    size_t chunk=min(size_t(4096),total-sent);
+    int w=esp_http_client_write(c,src+sent,int(chunk));
+    if(w<=0)return false;
+    sent+=size_t(w);
+  }
+  return !cancelReq.load();
+}
+
+inline void playPcm24k(const int16_t *pcm24,size_t totalSamples){
+  if(!totalSamples||Sound::volume<=0||!Sound::active)return;
+  int16_t out16[200]{},stereo[400]{};
+  int scale=Sound::volume;
+  digitalWrite(1,LOW);delay(15);
+  for(size_t off=0;off+3<=totalSamples&&!stopReq.load()&&!cancelReq.load();off+=300){
+    size_t take=min(size_t(300),totalSamples-off);
+    size_t n16=Bin::resample24kTo16k(pcm24+off,take,out16,200);
+    int peak=0;
+    for(size_t i=0;i<n16;i++){
+      int32_t v=(int32_t(out16[i])*scale)/100;
+      if(v>32767)v=32767;else if(v<-32768)v=-32768;
+      stereo[2*i]=stereo[2*i+1]=int16_t(v);
+      int a=abs(int(v));if(a>peak)peak=a;
+    }
+    speakLevel=min(100,peak/180);
+    size_t written=0;
+    if(i2s_channel_write(Sound::stream.txChan(),stereo,n16*4,&written,150)!=ESP_OK)break;
+  }
+  memset(stereo,0,sizeof stereo);
+  for(int i=0;i<3;i++){size_t w=0;i2s_channel_write(Sound::stream.txChan(),stereo,sizeof stereo,&w,60);}
+  delay(50);digitalWrite(1,HIGH);
+  speakLevel=0;
+}
+
+inline const char *runGeminiDirect(uint8_t *&wav,size_t totalWav,const Job &job){
+  if(!job.ai.token[0])return "Chưa nhập Gemini API key";
+  // 1. Build JSON request for gemini-2.5-flash in PSRAM.
+  size_t b64Cap=((totalWav+2)/3)*4+16;
+  size_t reqCap=b64Cap+4096;
+  char *reqBuf=(char*)ps_malloc(reqCap);
+  char *sysPrompt=(char*)ps_malloc(1536);
+  char *escPrompt=(char*)ps_malloc(2048);
+  if(!reqBuf||!sysPrompt||!escPrompt){
+    free(reqBuf);free(sysPrompt);free(escPrompt);
+    return "Thiếu PSRAM gọi Gemini";
+  }
+  Bin::buildPersonaPrompt(job.ai,job.context,sysPrompt,1536);
+  Bin::jsonEscape(sysPrompt,escPrompt,2048);
+  free(sysPrompt);
+  int headLen=snprintf(reqBuf,reqCap,
+    "{\"systemInstruction\":{\"parts\":[{\"text\":\"%s\"}]},"
+    "\"contents\":[{\"role\":\"user\",\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/wav\",\"data\":\"",
+    escPrompt);
+  free(escPrompt);
+  if(headLen<=0||size_t(headLen)>=reqCap){free(reqBuf);return "Lỗi tạo yêu cầu Gemini";}
+  size_t pos=size_t(headLen);
+  pos+=Bin::base64Encode(wav,totalWav,reqBuf+pos,reqCap-pos);
+  free(wav);wav=nullptr;
+  const char *tail="\"}},{\"text\":\"Nghe doan am thanh tieng Viet va tra ve JSON.\"}]}],"
+                   "\"generationConfig\":{\"temperature\":0.7,\"responseMimeType\":\"application/json\"}}";
+  size_t tailLen=strlen(tail);
+  if(pos+tailLen+1>=reqCap){free(reqBuf);return "Lỗi bộ đệm Gemini";}
+  memcpy(reqBuf+pos,tail,tailLen+1);
+  pos+=tailLen;
+
+  esp_http_client_config_t cfg={};
+  cfg.url="https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+  cfg.crt_bundle_attach=esp_crt_bundle_attach;
+  cfg.timeout_ms=25000;
+  cfg.buffer_size=4096;
+  cfg.buffer_size_tx=2048;
+  cfg.method=HTTP_METHOD_POST;
+  auto c=esp_http_client_init(&cfg);
+  if(!c){free(reqBuf);return "Không thể tạo kết nối HTTPS";}
+  esp_http_client_set_header(c,"Content-Type","application/json");
+  esp_http_client_set_header(c,"x-goog-api-key",job.ai.token);
+  const char *err="Không kết nối được Gemini";
+  bool ok=false;
+  if(esp_http_client_open(c,int(pos))==ESP_OK){
+    bool sent=writeAll(c,reqBuf,pos);
+    free(reqBuf);reqBuf=nullptr;
+    if(sent){
+      esp_http_client_fetch_headers(c);
+      int status=esp_http_client_get_status_code(c);
+      if(status==400||status==401||status==403)err="Sai Gemini API key";
+      else if(status==429)err="Hết lượt Gemini miễn phí, thử lại sau";
+      else if(status!=200)err="Gemini phản hồi lỗi";
+      else{
+        char *resp=(char*)ps_malloc(16384);
+        if(!resp)err="Thiếu PSRAM đọc phản hồi";
+        else{
+          readUpTo(c,resp,16384);
+          Bin::Expr ex=Bin::Expr::Happy;
+          userText[0]=replyText[0]=cmdText[0]=0;
+          if(Bin::parseGeminiReply(resp,ex,userText,sizeof userText,replyText,sizeof replyText,cmdText,sizeof cmdText)){
+            replyExpr=uint8_t(ex);
+            if(cmdText[0])cmdPending=true;
+            ok=true;
+          }else err="Không đọc được câu trả lời Gemini";
+          free(resp);
+        }
+      }
+    }
+    esp_http_client_close(c);
+  }
+  esp_http_client_cleanup(c);
+  if(reqBuf)free(reqBuf);
+  if(!ok)return err;
+
+  // 2. Show reply immediately and fetch free Gemini TTS audio (24 kHz PCM -> 16 kHz ES8311).
+  state=State::Speaking;
+  if(Sound::volume>0&&Sound::active&&!cancelReq.load()&&replyText[0]){
+    char *escReply=(char*)ps_malloc(1024), *ttsReq=(char*)ps_malloc(1536);
+    if(escReply&&ttsReq){
+      Bin::jsonEscape(replyText,escReply,1024);
+      const char *vName=(job.ai.voice==1)?"Puck":"Kore";
+      int reqLen=snprintf(ttsReq,1536,
+        "{\"contents\":[{\"parts\":[{\"text\":\"%s\"}]}],"
+        "\"generationConfig\":{\"responseModalities\":[\"AUDIO\"],"
+        "\"speechConfig\":{\"voiceConfig\":{\"prebuiltVoiceConfig\":{\"voiceName\":\"%s\"}}}}}",
+        escReply,vName);
+      if(reqLen>0&&reqLen<1536){
+        esp_http_client_config_t tcfg={};
+        tcfg.url="https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent";
+        tcfg.crt_bundle_attach=esp_crt_bundle_attach;
+        tcfg.timeout_ms=22000;
+        tcfg.buffer_size=4096;
+        tcfg.buffer_size_tx=2048;
+        tcfg.method=HTTP_METHOD_POST;
+        auto tc=esp_http_client_init(&tcfg);
+        if(tc){
+          esp_http_client_set_header(tc,"Content-Type","application/json");
+          esp_http_client_set_header(tc,"x-goog-api-key",job.ai.token);
+          if(esp_http_client_open(tc,reqLen)==ESP_OK){
+            if(writeAll(tc,ttsReq,size_t(reqLen))){
+              esp_http_client_fetch_headers(tc);
+              if(esp_http_client_get_status_code(tc)==200){
+                constexpr size_t ttsCap=1400*1024;
+                char *ttsBuf=(char*)ps_malloc(ttsCap);
+                if(ttsBuf){
+                  readUpTo(tc,ttsBuf,ttsCap);
+                  const char *dp=strstr(ttsBuf,"\"data\"");
+                  if(dp)dp=strchr(dp+6,'"');
+                  if(dp){
+                    const char *start=dp+1;
+                    const char *end=strchr(start,'"');
+                    if(end&&end>start){
+                      size_t rawBytes=Bin::base64Decode(start,size_t(end-start),reinterpret_cast<uint8_t*>(ttsBuf),ttsCap);
+                      playPcm24k(reinterpret_cast<const int16_t*>(ttsBuf),rawBytes/2);
+                    }
+                  }
+                  free(ttsBuf);
+                }
+              }
+            }
+            esp_http_client_close(tc);
+          }
+          esp_http_client_cleanup(tc);
+        }
+      }
+    }
+    free(escReply);free(ttsReq);
+  }
+  return nullptr;
+}
+
 inline void voiceTask(void *arg){
   Job *job=static_cast<Job*>(arg);
   constexpr uint32_t maxSamples=16000*8; // 8 seconds max
@@ -100,9 +279,18 @@ inline void voiceTask(void *arg){
   Bin::writeWavHeader(wav,pcmLen,16000);
   size_t totalWav=44+pcmLen;
 
-  // 2. Send WAV to AI server.
+  // 2. Send WAV to Gemini Direct or custom AI server.
   state=State::Thinking;
   stopReq=false;
+  if(!strcmp(job->ai.url,"gemini")){
+    const char *gErr=runGeminiDirect(wav,totalWav,*job);
+    if(wav)free(wav);
+    delete job;
+    if(cancelReq.load())state=State::Idle;
+    else if(!gErr)state=State::Done;
+    else{strlcpy(error,gErr,sizeof error);state=State::Failed;}
+    vTaskDelete(nullptr);return;
+  }
   char endpoint[120];
   snprintf(endpoint,sizeof endpoint,"%s/v1/voice",job->ai.url);
   esp_http_client_config_t cfg={};
@@ -218,8 +406,8 @@ inline void voiceTask(void *arg){
 inline bool start(const Bin::AiSettings &ai,const char *context){
   State st=state.load();
   if(st==State::Listening||st==State::Thinking||st==State::Speaking)return false;
-  if(!ai.url[0]){
-    strlcpy(error,"Chưa nhập địa chỉ máy chủ AI",sizeof error);
+  if(!Bin::aiConfigured(ai)){
+    strlcpy(error,!strcmp(ai.url,"gemini")?"Chưa nhập Gemini API key":"Chưa cấu hình trợ lý AI",sizeof error);
     state=State::Failed;return false;
   }
   auto *job=new (std::nothrow) Job{};
@@ -233,7 +421,7 @@ inline bool start(const Bin::AiSettings &ai,const char *context){
   micLevel=0;speakLevel=0;recMs=0;
   userText[0]=replyText[0]=cmdText[0]=error[0]=0;
   state=State::Listening;
-  if(xTaskCreate(voiceTask,"bin_voice",14336,job,2,nullptr)!=pdPASS){
+  if(xTaskCreate(voiceTask,"bin_voice",16384,job,2,nullptr)!=pdPASS){
     delete job;state=State::Idle;return false;
   }
   return true;

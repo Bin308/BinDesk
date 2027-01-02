@@ -73,12 +73,14 @@ fieldset{border:0;padding:0;margin:0;min-width:0}fieldset:disabled{display:none}
 <button id="saveDesk" class="secondary">Lưu tiện ích</button></fieldset></section>
 <section id="aiSec"><h2>Trợ lý AI &amp; Tính cách</h2>
 <fieldset id="aiFields" disabled>
-<label for="aiUrl">Địa chỉ máy chủ AI</label>
-<input id="aiUrl" maxlength="95" placeholder="http://192.168.1.x:8787" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
-<label for="aiTok">Mã truy cập (tùy chọn) · <small id="aiTokNote">Chưa đặt</small></label>
-<input id="aiTok" type="password" maxlength="63" placeholder="Để trống = giữ nguyên, nhập - để xóa" autocomplete="off">
+<label for="aiMode">Chế độ kết nối</label>
+<select id="aiMode"><option value="gemini">Gemini trực tiếp (Miễn phí, không cần máy chủ)</option><option value="server">Máy chủ riêng (bin_server.py)</option></select>
+<div id="aiUrlBox" hidden><label for="aiUrl">Địa chỉ máy chủ AI</label>
+<input id="aiUrl" maxlength="95" placeholder="http://192.168.1.x:8787" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></div>
+<label for="aiTok"><span id="aiTokLbl">Gemini API Key (miễn phí tại aistudio.google.com/apikey)</span> · <small id="aiTokNote">Chưa đặt</small></label>
+<input id="aiTok" type="password" maxlength="63" placeholder="Dán khóa AIza... (để trống = giữ nguyên, nhập - để xóa)" autocomplete="off">
 <div class="pair"><div><label for="aiPersona">Vai trò / Tính cách</label><select id="aiPersona"><option value="0">Ngoan hiền</option><option value="1">Lầy lội</option><option value="2">Trợ lý gọn</option><option value="3">Động viên</option><option value="4">Tùy chỉnh</option></select></div>
-<div><label for="aiVoice">Giọng đọc</label><select id="aiVoice"><option value="0">Nữ (Hoài My)</option><option value="1">Nam (Nam Minh)</option></select></div></div>
+<div><label for="aiVoice">Giọng đọc</label><select id="aiVoice"><option value="0">Nữ</option><option value="1">Nam</option></select></div></div>
 <label for="aiCustom">Mô tả tính cách tùy chỉnh (tối đa 150 ký tự)</label>
 <textarea id="aiCustom" maxlength="150" placeholder="VD: Lầy lội kiểu bạn thân, hay gọi mình là sếp, thích bàn chuyện in 3D..."></textarea>
 <button id="saveAi" class="secondary">Lưu trợ lý AI</button></fieldset></section>
@@ -233,9 +235,17 @@ function savePatch(path,values){
  send(path,changes.join('\t'),()=>{baseline[path]=values})
 }
 el('saveDesk').onclick=()=>{try{savePatch('desk',deskValues())}catch(e){message(e.message)}};
+const syncAiMode=()=>{
+ const gm=el('aiMode').value==='gemini';
+ el('aiUrlBox').hidden=gm;
+ el('aiTokLbl').textContent=gm?'Gemini API Key (miễn phí tại aistudio.google.com/apikey)':'Mã truy cập máy chủ (tùy chọn)';
+ el('aiTok').placeholder=gm?'Dán khóa AIza... (để trống = giữ nguyên, nhập - để xóa)':'Để trống = giữ nguyên, nhập - để xóa';
+};
+el('aiMode').onchange=syncAiMode;syncAiMode();
 function aiValues(){
- const u=el('aiUrl').value.trim().replace(/\/+$/,'');
- if(u&&!/^https?:\/\/[^/\s:]+/.test(u))throw Error('Địa chỉ máy chủ AI phải bắt đầu bằng http:// hoặc https://');
+ const gm=el('aiMode').value==='gemini';
+ const u=gm?'gemini':el('aiUrl').value.trim().replace(/\/+$/,'');
+ if(!gm&&u&&!/^https?:\/\/[^/\s:]+/.test(u))throw Error('Địa chỉ máy chủ AI phải bắt đầu bằng http:// hoặc https://');
  const c=el('aiCustom').value.trim().replace(/[\t\r\n]+/g,' ');
  if(new TextEncoder().encode(c).length>159)throw Error('Mô tả tính cách tối đa 159 byte.');
  return [u,el('aiTok').value.trim(),el('aiPersona').value,el('aiVoice').value,c]
@@ -269,7 +279,11 @@ function fillSettings(text){
  if(lines.length===3){
   const a=lines[2].split('\t');
   if(a.length!==6||a[0]!=='AI'||!/^[01]$/.test(a[2])||!/^[0-4]$/.test(a[3])||!/^[01]$/.test(a[4]))throw Error();
-  el('aiUrl').value=a[1];el('aiTok').value='';
+  const isSrv=a[1].startsWith('http://')||a[1].startsWith('https://');
+  el('aiMode').value=isSrv?'server':'gemini';
+  el('aiUrl').value=isSrv?a[1]:'';
+  syncAiMode();
+  el('aiTok').value='';
   aiHasTok=a[2]==='1';el('aiTokNote').textContent=aiHasTok?'Đã lưu mã':'Chưa đặt';
   el('aiPersona').value=a[3];el('aiVoice').value=a[4];el('aiCustom').value=a[5];
   aiBase=[a[1],'',a[3],a[4],a[5]];

@@ -260,7 +260,7 @@ struct Ui {
     g.dot(23+ox,28+oy,5,nightActive?lavender:ice);txt(36+ox,28+oy,"Bin",font22,softWhite,-1);g.rect(79+ox,19+oy,1,18,lightPanel);
     const char *st=nightActive?"Chế độ đêm":online?"Đã kết nối":"Ngoại tuyến";
     txt(94+ox,29+oy,st,font15,nightActive?lavender:online?ice:muted,-1);
-    bool aiReady=online&&ai.url[0]!=0;
+    bool aiReady=online&&aiConfigured(ai);
     g.box(274+ox,9+oy,71,39,15,aiReady?ice:panel);txt(309+ox,29+oy,"Nói",font15,aiReady?deep:softWhite);
     char b[32];snprintf(b,sizeof b,"Sáng %d%%",brightness);
     g.box(353+ox,9+oy,111,39,15,panel);txt(408+ox,29+oy,b,font15,softWhite);
@@ -427,14 +427,14 @@ struct Ui {
           wrapTxt(240,174,444,3,23,voiceReply[0]?voiceReply:"Bin đang trả lời...",font18,softWhite);
           button(120,252,240,"Dừng nói",true);
         }else if(voiceMode==5){
-          wrapTxt(240,178,444,2,24,voiceReply[0]?voiceReply:"Không kết nối được máy chủ AI",font18,pink);
-          txt(240,228,"Cài đặt > Wi-Fi để cấu hình máy chủ AI",font15,muted);
+          wrapTxt(240,178,444,2,24,voiceReply[0]?voiceReply:"Không kết nối được AI",font18,pink);
+          txt(240,228,"Cài đặt > Wi-Fi > Trợ lý AI để nhập khóa Gemini",font15,muted);
           button(16,252,290,"Thử lại",true);button(318,252,146,"Về");
         }else if(voiceMode==4){
           wrapTxt(240,174,444,3,23,voiceReply[0]?voiceReply:"Xong rồi nhé!",font18,softWhite);
           button(16,252,290,"Nói tiếp",true);button(318,252,146,"Về");
         }else{
-          txt(240,182,ai.url[0]?"Chạm Nói chuyện để trò chuyện":"Chưa cấu hình máy chủ AI",font18,lavender);
+          txt(240,182,aiConfigured(ai)?"Chạm Nói chuyện để trò chuyện":"Chưa nhập khóa Gemini API",font18,lavender);
           snprintf(b,sizeof b,"Vai trò: %s · %s",personaNames[ai.persona%personaCount],voiceNames[ai.voice%voiceCount]);
           txt(240,214,b,font15,muted);
           button(16,252,290,"Nói chuyện",true);button(318,252,146,"Về");

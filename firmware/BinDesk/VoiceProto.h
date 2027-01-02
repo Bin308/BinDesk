@@ -27,6 +27,7 @@ struct AiSettings {
 
 inline bool validAiUrl(const char *s){
   if(!s||!*s)return true;
+  if(!strcmp(s,"gemini"))return true;
   if(strncmp(s,"http://",7)!=0&&strncmp(s,"https://",8)!=0)return false;
   size_t len=strlen(s);
   if(len>=sizeof(AiSettings::url))return false;
@@ -37,6 +38,11 @@ inline bool validAiUrl(const char *s){
     if(ch<=32||ch>=127)return false;
   }
   return true;
+}
+
+inline bool aiConfigured(const AiSettings &a){
+  if(!strcmp(a.url,"gemini"))return a.token[0]!=0;
+  return a.url[0]!=0;
 }
 
 inline void clampAi(AiSettings &a){
@@ -181,5 +187,187 @@ inline bool parseVoiceCommand(const char *line,VoiceAction &act){
   if(!strncmp(line,"rest:",5)&&num(line+5,0,180,act.a)){act.kind=VoiceAction::Kind::Rest;return true;}
   if(!strcmp(line,"weather:refresh")){act.kind=VoiceAction::Kind::WeatherRefresh;return true;}
   return false;
+}
+
+// JSON string escaping for building Gemini REST payloads without external libs.
+inline size_t jsonEscape(const char *src,char *dst,size_t cap){
+  size_t o=0;
+  if(!src||!cap)return 0;
+  for(;*src&&o+6<cap;++src){
+    unsigned char c=uint8_t(*src);
+    if(c=='"'||c=='\\'){dst[o++]='\\';dst[o++]=char(c);}
+    else if(c=='\n'){dst[o++]='\\';dst[o++]='n';}
+    else if(c=='\r'){dst[o++]='\\';dst[o++]='r';}
+    else if(c=='\t'){dst[o++]='\\';dst[o++]='t';}
+    else if(c>=32)dst[o++]=char(c);
+  }
+  dst[o]=0;return o;
+}
+
+inline int hexVal(char c){
+  if(c>='0'&&c<='9')return c-'0';
+  if(c>='a'&&c<='f')return 10+c-'a';
+  if(c>='A'&&c<='F')return 10+c-'A';
+  return -1;
+}
+
+// Read JSON string starting right after opening '"' into UTF-8 dst.
+// Returns pointer right after closing '"', or nullptr on malformed input.
+inline const char *jsonReadString(const char *p,char *dst,size_t cap){
+  size_t o=0;
+  auto push=[&](uint8_t b){if(cap&&o+1<cap)dst[o++]=char(b);};
+  while(*p){
+    char c=*p++;
+    if(c=='"'){if(cap)dst[o]=0;return p;}
+    if(c=='\\'){
+      char e=*p++;if(!e)return nullptr;
+      if(e=='"'||e=='\\'||e=='/')push(uint8_t(e));
+      else if(e=='n')push('\n');
+      else if(e=='r')push('\r');
+      else if(e=='t')push('\t');
+      else if(e=='u'){
+        int h0=hexVal(p[0]),h1=hexVal(p[1]),h2=hexVal(p[2]),h3=hexVal(p[3]);
+        if(h0<0||h1<0||h2<0||h3<0)return nullptr;
+        p+=4;
+        uint32_t cp=uint32_t((h0<<12)|(h1<<8)|(h2<<4)|h3);
+        if(cp<0x80)push(uint8_t(cp));
+        else if(cp<0x800){push(uint8_t(0xC0|(cp>>6)));push(uint8_t(0x80|(cp&63)));}
+        else if(cp<0xD800||cp>0xDFFF){
+          push(uint8_t(0xE0|(cp>>12)));push(uint8_t(0x80|((cp>>6)&63)));push(uint8_t(0x80|(cp&63)));
+        }
+      }
+    }else push(uint8_t(c));
+  }
+  return nullptr;
+}
+
+inline bool jsonFindString(const char *json,const char *key,char *dst,size_t cap){
+  if(!json||!key||!cap)return false;
+  char pat[48];snprintf(pat,sizeof pat,"\"%s\"",key);
+  const char *p=strstr(json,pat);
+  if(!p)return false;
+  p+=strlen(pat);
+  while(*p==' '||*p=='\t'||*p=='\r'||*p=='\n')p++;
+  if(*p!=':')return false;
+  p++;
+  while(*p==' '||*p=='\t'||*p=='\r'||*p=='\n')p++;
+  if(*p!='"')return false;
+  return jsonReadString(p+1,dst,cap)!=nullptr;
+}
+
+inline Expr mapExprName(const char *s){
+  if(!s)return Expr::Happy;
+  if(!strcmp(s,"neutral"))return Expr::Neutral;
+  if(!strcmp(s,"happy"))return Expr::Happy;
+  if(!strcmp(s,"sad"))return Expr::Sad;
+  if(!strcmp(s,"surprised"))return Expr::Surprised;
+  if(!strcmp(s,"love"))return Expr::Love;
+  if(!strcmp(s,"yawn"))return Expr::Yawn;
+  if(!strcmp(s,"sleepy"))return Expr::Sleepy;
+  if(!strcmp(s,"sleep"))return Expr::Sleep;
+  return Expr::Happy;
+}
+
+// Parse Gemini generateContent JSON into user_text, reply, expression and newline-separated valid commands.
+inline bool parseGeminiReply(const char *resp,Expr &outExpr,char *userOut,size_t userCap,
+                             char *replyOut,size_t replyCap,char *cmdOut,size_t cmdCap){
+  char inner[1280]{};
+  if(!jsonFindString(resp,"text",inner,sizeof inner))return false;
+  const char *obj=strchr(inner,'{');
+  if(!obj)return false;
+  if(userOut&&userCap){userOut[0]=0;jsonFindString(obj,"user_text",userOut,userCap);}
+  if(!jsonFindString(obj,"reply",replyOut,replyCap)||!replyOut[0])return false;
+  char ex[20]{};
+  outExpr=jsonFindString(obj,"expr",ex,sizeof ex)?mapExprName(ex):Expr::Happy;
+  if(cmdOut&&cmdCap){
+    cmdOut[0]=0;
+    const char *cp=strstr(obj,"\"commands\"");
+    if(cp){
+      cp=strchr(cp,'[');
+      size_t used=0;int count=0;
+      if(cp){
+        cp++;
+        while(*cp&&*cp!=']'&&count<4){
+          while(*cp==' '||*cp=='\t'||*cp=='\r'||*cp=='\n'||*cp==',')cp++;
+          if(*cp!='"')break;
+          char item[48]{};
+          const char *next=jsonReadString(cp+1,item,sizeof item);
+          if(!next)break;
+          cp=next;
+          VoiceAction va;
+          if(parseVoiceCommand(item,va)){
+            int n=snprintf(cmdOut+used,cmdCap-used,"%s%s",count?"\n":"",item);
+            if(n>0&&size_t(n)<cmdCap-used){used+=size_t(n);count++;}
+          }
+        }
+      }
+    }
+  }
+  return true;
+}
+
+inline int b64Val(unsigned char c){
+  if(c>='A'&&c<='Z')return c-'A';
+  if(c>='a'&&c<='z')return 26+c-'a';
+  if(c>='0'&&c<='9')return 52+c-'0';
+  if(c=='+')return 62;
+  if(c=='/')return 63;
+  return -1;
+}
+
+// Base64 decode (safe for in-place decode when dst == src). Returns decoded byte count.
+inline size_t base64Decode(const char *src,size_t len,uint8_t *dst,size_t cap){
+  size_t o=0;uint32_t acc=0;int bits=0;
+  for(size_t i=0;i<len;i++){
+    unsigned char c=uint8_t(src[i]);
+    if(c=='=')break;
+    int v=b64Val(c);
+    if(v<0)continue;
+    acc=(acc<<6)|uint32_t(v);
+    bits+=6;
+    if(bits>=8){
+      bits-=8;
+      if(o<cap)dst[o++]=uint8_t((acc>>bits)&255);
+    }
+  }
+  return o;
+}
+
+// Exact 3:2 integer linear resample from 24 kHz mono PCM to 16 kHz mono PCM.
+inline size_t resample24kTo16k(const int16_t *in24,size_t inSamples,int16_t *out16,size_t outCap){
+  size_t want=(inSamples*2)/3;
+  if(want>outCap)want=outCap;
+  for(size_t i=0;i<want;i++){
+    size_t idx=(i*3)/2;
+    if(i&1){
+      int32_t a=in24[idx], b=(idx+1<inSamples)?in24[idx+1]:a;
+      out16[i]=int16_t((a+b)/2);
+    }else{
+      out16[i]=in24[idx];
+    }
+  }
+  return want;
+}
+
+inline void buildPersonaPrompt(const AiSettings &ai,const char *context,char *out,size_t cap){
+  static const char *roles[personaCount]={
+    "Ban la Bin, tro ly de ban nho nhan, ngoan hien, le phep, diu dang va am ap. Xung Bin hoac em.",
+    "Ban la Bin, tro ly de ban sieu lay loi, hai huoc, ca khia nhe duyen dang kieu ban than Gen Z, nhung van lam chuan moi lenh.",
+    "Ban la Bin, tro ly cong viec chuyen nghiep, ngan gon, di thang vao trong tam, ro rang va lich su.",
+    "Ban la Bin, nguoi ban de ban giau nang luong tich cuc, luon co vu, khen ngoi va tiep suc.",
+    "Ban la Bin, tro ly de ban tieng Viet linh hoat, nhap vai tron ven theo mo ta tinh cach cua nguoi dung."
+  };
+  const char *base=roles[ai.persona%personaCount];
+  snprintf(out,cap,
+    "%s%s%s%s%s\n"
+    "Tra loi tieng Viet co dau tu nhien, ngan gon 1-2 cau (toi da 35 tu), khong markdown, khong emoji.\n"
+    "Tra ve DUY NHAT 1 JSON: {\"user_text\":\"cau nguoi dung noi\",\"reply\":\"cau Bin tra loi\","
+    "\"expr\":\"neutral|happy|sad|surprised|love|sleepy\",\"commands\":[]}.\n"
+    "Lenh commands (chi them khi duoc yeu cau): timer:<60..5940>, timer:stop, timer:reset, "
+    "pomo:start, pomo:pause, pomo:next, pomo:reset, alarm:on:HH:MM, alarm:off, bright:<10..100>, "
+    "vol:<0..100>, theme:<0..4>, style:<0..2>, night:on, night:off, water:<0..180>, rest:<0..180>, weather:refresh.",
+    base,
+    ai.custom[0]?"\nTinh cach nguoi dung chi dinh: ":"",ai.custom,
+    (context&&context[0])?"\nTrang thai Bin: ":"",context?context:"");
 }
 }
