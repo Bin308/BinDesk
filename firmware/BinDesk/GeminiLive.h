@@ -183,6 +183,7 @@ inline size_t buildLiveSetup(const char *model,const AiSettings &ai,const char *
       "\"speechConfig\":{\"voiceConfig\":{\"prebuiltVoiceConfig\":{\"voiceName\":\"%s\"}}}"
     "},"
     "\"systemInstruction\":{\"parts\":[{\"text\":\"%s\"}]},"
+    "\"realtimeInputConfig\":{\"automaticActivityDetection\":{\"disabled\":true}},"
     "\"inputAudioTranscription\":{},"
     "\"outputAudioTranscription\":{},"
     "\"tools\":[{\"functionDeclarations\":[{\"name\":\"bin_cmd\","
@@ -211,8 +212,16 @@ inline size_t buildAudioChunk(const uint8_t *pcm16,size_t pcmBytes,char *out,siz
   return pos+tLen;
 }
 
-inline size_t buildAudioEnd(char *out,size_t outCap){
-  const char *s="{\"realtimeInput\":{\"audioStreamEnd\":true}}";
+inline size_t buildActivityStart(char *out,size_t outCap){
+  const char *s="{\"realtimeInput\":{\"activityStart\":{}}}";
+  size_t n=strlen(s);
+  if(!out||n+1>outCap)return 0;
+  memcpy(out,s,n+1);
+  return n;
+}
+
+inline size_t buildActivityEnd(char *out,size_t outCap){
+  const char *s="{\"realtimeInput\":{\"activityEnd\":{}}}";
   size_t n=strlen(s);
   if(!out||n+1>outCap)return 0;
   memcpy(out,s,n+1);

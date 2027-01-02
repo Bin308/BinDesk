@@ -507,7 +507,8 @@ inline const char *runGeminiLive(const Job &job){
     size_t sentSamples=0;
     uint64_t began=esp_timer_get_time();
     int misses=0, pollDiv=0;
-    bool idleExit=false, earlyServerMsg=false;
+    bool idleExit=false, activitySent=false;
+    userText[0]=0;
 
     while(!stopReq.load()&&!cancelReq.load()){
       uint32_t elapsed=uint32_t((esp_timer_get_time()-began)/1000);
@@ -526,6 +527,11 @@ inline const char *runGeminiLive(const Job &job){
       micFloor=gate.floor;
 
       if(gate.heard){
+        if(!activitySent){
+          size_t stLen=Bin::Live::buildActivityStart(chunkJson,chunkJsonCap);
+          if(!stLen||!ws.sendText(chunkJson,stLen,cancelReq)){sessionAlive=false;break;}
+          activitySent=true;
+        }
         // On onset, skip old silent look-back beyond 320 ms (5120 samples) so upload stays crisp.
         if(sentSamples==0&&gate.used>5120)sentSamples=gate.used-5120;
         size_t avail=gate.used-sentSamples;
@@ -543,14 +549,14 @@ inline const char *runGeminiLive(const Job &job){
           if(!sessionAlive)break;
         }
       }
-      // Keep WS alive (answer pings) during idle/listening without blocking mic DMA.
+      // Keep WS alive (answer pings & collect live inputTranscription) without ever cutting off user speech.
       if(++pollDiv>=5){
         pollDiv=0;
         int pr=ws.poll(msg,cancelReq);
         if(pr<0){sessionAlive=false;break;}
-        if(pr==1&&(msg.opcode==Bin::Live::OP_TEXT||msg.opcode==Bin::Live::OP_BIN)&&gate.heard){
-          earlyServerMsg=true;
-          break;
+        if(pr==1&&(msg.opcode==Bin::Live::OP_TEXT||msg.opcode==Bin::Live::OP_BIN)){
+          Bin::Live::parseLiveEvent(reinterpret_cast<const char*>(msg.data),ev,nullptr,0);
+          if(ev.inputText[0])Bin::Live::appendTranscript(userText,sizeof userText,ev.inputText);
         }
       }
       if(finished)break;
@@ -558,9 +564,9 @@ inline const char *runGeminiLive(const Job &job){
 
     audioBusy=false;micLevel=0;
     if(cancelReq.load()||idleExit||!sessionAlive)break;
-    if(!gate.heard)break;
+    if(!gate.heard||!activitySent)break;
 
-    // Flush any tail samples and notify server VAD that the user finished speaking.
+    // Flush any remaining captured speech and explicitly signal end of user turn (activityEnd).
     unsigned target=gate.uploadSamples();
     if(target>sentSamples){
       while(sentSamples<target&&!cancelReq.load()){
@@ -572,12 +578,12 @@ inline const char *runGeminiLive(const Job &job){
       }
     }
     if(!sessionAlive||cancelReq.load())break;
-    size_t endLen=Bin::Live::buildAudioEnd(chunkJson,chunkJsonCap);
+    size_t endLen=Bin::Live::buildActivityEnd(chunkJson,chunkJsonCap);
     if(!endLen||!ws.sendText(chunkJson,endLen,cancelReq)){sessionAlive=false;break;}
 
     // Phase B: Receive streaming audio chunks, live subtitles, and bin_cmd tool calls.
     stopReq=false;
-    userText[0]=replyText[0]=cmdText[0]=ttsNote[0]=0;
+    replyText[0]=cmdText[0]=ttsNote[0]=0;
     replyExpr=uint8_t(Bin::Expr::Happy);
     state=State::Thinking;
     uint64_t endSpeechAt=esp_timer_get_time();
@@ -587,8 +593,7 @@ inline const char *runGeminiLive(const Job &job){
     if(job.volume<=0)strlcpy(ttsNote,"Loa đang tắt tiếng (âm lượng 0%)",sizeof ttsNote);
 
     while(!turnDone&&!cancelReq.load()){
-      int pr=earlyServerMsg?1:ws.poll(msg,cancelReq);
-      earlyServerMsg=false;
+      int pr=ws.poll(msg,cancelReq);
       if(pr<0){sessionAlive=false;break;}
       if(pr==0){
         uint64_t waitMs=(esp_timer_get_time()-lastRxAt)/1000;

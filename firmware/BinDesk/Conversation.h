@@ -5,8 +5,8 @@ namespace Bin {
 // 16 kHz mono PCM. Keep a short look-back window until the user actually
 // speaks. The 30 s idle budget is wall time, independent of the 8 s WAV cap.
 struct VoiceGate {
-  static constexpr unsigned frame=320, maxSamples=16000*8, timeoutMs=30000;
-  static constexpr unsigned onsetMs=60, endMs=700;
+  static constexpr unsigned frame=320, maxSamples=16000*12, timeoutMs=30000;
+  static constexpr unsigned onsetMs=60, endMs=1500;
   unsigned used=0, loudMs=0, quietMs=0, frames=0;
   bool heard=false, manual=false;
   int floor=12, peak=0, maxPeak=0, lastEnergy=0, low=32768, high=0;
@@ -71,7 +71,7 @@ struct VoiceGate {
       if(floor>1800)floor=1800;
     }
     if(manual&&used<16000*2)return false;
-    return used==maxSamples || quietMs>=(manual?1000:endMs);
+    return used==maxSamples || quietMs>=endMs;
   }
   unsigned uploadSamples() const {
     if(!heard)return 0;

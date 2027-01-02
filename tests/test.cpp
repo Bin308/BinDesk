@@ -101,13 +101,13 @@ static void testConversation(){
   for(int i=0;i<6;i++)assert(!feed(i%2?1200:800));
   assert(gate.heard&&!gate.expired(31000)&&gate.used<=VoiceGate::frame*25);
   assert(pcm[gate.used-6*VoiceGate::frame]==42-800); // leading syllable preserved
-  for(int i=0;i<25;i++)assert(!feed(12)); // mid-sentence pause
+  for(int i=0;i<50;i++)assert(!feed(12)); // 1.0 s mid-sentence pause must NOT end turn
   assert(!feed(950));
-  for(int i=0;i<34;i++)assert(!feed(5));
-  assert(feed(5)&&gate.heard&&gate.quietMs==700);
-  assert(gate.uploadSamples()==gate.used-540*16);
+  for(int i=0;i<74;i++)assert(!feed(5));
+  assert(feed(5)&&gate.heard&&gate.quietMs==1500);
+  assert(gate.uploadSamples()==gate.used-1340*16);
   gate={};
-  for(unsigned i=0;i<400;i++)assert(feed(i%2?2200:1400)==(i==399));
+  for(unsigned i=0;i<600;i++)assert(feed(i%2?2200:1400)==(i==599));
   assert(gate.uploadSamples()==VoiceGate::maxSamples);
   assert(endConversation(" Dừng trò chuyện!")&&endConversation("Tạm biệt Bin.")&&endConversation("Thôi nghỉ đi."));
   assert(!endConversation("Đừng dừng trò chuyện")&&!endConversation("Tạm biệt Bin là gì?"));
@@ -176,12 +176,14 @@ static void testGeminiLive(){
   size_t slen=buildLiveSetup("gemini-live-1",ai,"Lầy lội \"vui tính\"\nthích in 3D","Gio 18:00",
                              setup.data(),setup.size(),sys.data(),sys.size(),esc.data(),esc.size());
   assert(slen>200&&strstr(setup.data(),"models/gemini-live-1")&&strstr(setup.data(),"\"voiceName\":\"Puck\"")
-         &&strstr(setup.data(),"\"bin_cmd\"")&&strstr(setup.data(),"\"outputAudioTranscription\""));
+         &&strstr(setup.data(),"\"bin_cmd\"")&&strstr(setup.data(),"\"outputAudioTranscription\"")
+         &&strstr(setup.data(),"\"automaticActivityDetection\":{\"disabled\":true}"));
   uint8_t rawPcm[6]={1,2,3,4,5,6};
   char jbuf[512]{};
+  assert(buildActivityStart(jbuf,sizeof jbuf)>0&&strstr(jbuf,"\"activityStart\":{}"));
   assert(buildAudioChunk(rawPcm,sizeof rawPcm,jbuf,sizeof jbuf)>0
          &&strstr(jbuf,"\"audio\":{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"AQIDBAUG\"}"));
-  assert(buildAudioEnd(jbuf,sizeof jbuf)>0&&strstr(jbuf,"\"audioStreamEnd\":true"));
+  assert(buildActivityEnd(jbuf,sizeof jbuf)>0&&strstr(jbuf,"\"activityEnd\":{}"));
   assert(buildToolResponse("call_1","bin_cmd",true,jbuf,sizeof jbuf)>0
          &&strstr(jbuf,"\"id\":\"call_1\"")&&strstr(jbuf,"\"result\":\"ok\""));
 

@@ -426,7 +426,7 @@ struct Ui {
             }
           }
           if(voiceDetected){
-            snprintf(b,sizeof b,"Đang nghe... %d / 8 giây",voiceSec);
+            snprintf(b,sizeof b,"Đang nghe... %d / 12 giây",voiceSec);
             txt(240,224,b,font18,ice);
           }else{
             snprintf(b,sizeof b,"Mời nói (%ds) · Âm %d / Nền %d",voiceSec,voiceEnergy,voiceFloor);
