@@ -7,6 +7,7 @@
 #include "Github.h"
 #include "DeskTools.h"
 #include "Settings.h"
+#include "WifiPicker.h"
 namespace Portal {
 enum class Event { Idle, Busy, UpToDate, Settings, Wifi, Rotate, Desk, Display, Beep, Staged, Failed, Close };
 std::atomic<Event> action{Event::Idle};
@@ -87,30 +88,30 @@ const char *download(const char *url){
   esp_http_client_cleanup(c);
   return result;
 }
-// Run one scan at a time on the HTTP server task, separate from the display loop.
-// Use a bounded text response. Never return BSSIDs, saved profiles or passwords.
-esp_err_t scanNetworks(httpd_req_t *r){
-  wifi_mode_t mode;
-  const char *failed="Chưa dò được Wi-Fi. Thử lại hoặc nhập tên mạng.";
-  if(esp_wifi_get_mode(&mode)!=ESP_OK||mode!=WIFI_MODE_APSTA)
-    return reply(r,failed,"503 Service Unavailable");
-  constexpr size_t limit=64;
-  char networks[limit*41+1]{};
-  size_t used=0;
-  uint16_t count=0;
-  bool ok=esp_wifi_scan_start(nullptr,true)==ESP_OK && esp_wifi_scan_get_ap_num(&count)==ESP_OK;
-  for(uint16_t i=0;ok && i<count && i<limit;++i){
-    wifi_ap_record_t ap{};
-    if(esp_wifi_scan_get_ap_record(&ap)!=ESP_OK){ok=false;break;}
-    ap.ssid[32]=0;
-    const char *name=reinterpret_cast<const char*>(ap.ssid);
-    if(!*name || strpbrk(name,"\r\n\t"))continue;
-    int n=snprintf(networks+used,sizeof networks-used,"%d\t%d\t%s\n",int(ap.rssi),ap.authmode==WIFI_AUTH_OPEN?0:1,name);
-    if(n<0 || size_t(n)>=sizeof networks-used){ok=false;break;}
-    used+=n;
+// Use Arduino's scan API end-to-end so there is a single owner of the results.
+struct SetupRadio {
+  WiFiClass &wifi=WiFi;
+  uint32_t now(){return millis();}
+  int startScan(bool passive){
+    if(!wifi.STA.begin(false)||wifi.getMode()!=WIFI_AP_STA)return WIFI_SCAN_FAILED;
+    wifi.setScanTimeout(5500);
+    return wifi.scanNetworks(true,false,passive,passive?260:160);
   }
-  esp_wifi_clear_ap_list();
-  return ok?reply(r,networks):reply(r,failed,"503 Service Unavailable");
+  void cancelScan(){esp_wifi_scan_stop();}
+} radio;
+Bin::WifiPicker picker;
+static_assert(WIFI_SCAN_RUNNING==Bin::WifiPicker::scanning&&WIFI_SCAN_FAILED==Bin::WifiPicker::failed);
+esp_err_t scanNetworks(httpd_req_t *r,const char *command){
+  bool refresh=!strcmp(command,"refresh")||!strcmp(command,"1");
+  if(!refresh&&strcmp(command,"auto")&&strcmp(command,"poll"))
+    return reply(r,"Lệnh dò không hợp lệ.","400 Bad Request");
+  using Status=Bin::WifiPicker::Status;
+  switch(picker.request(radio,refresh)){
+    case Status::Ready:return reply(r,picker.rows);
+    case Status::Pending:return reply(r,"Đang dò Wi-Fi…","202 Accepted");
+    case Status::Empty:return reply(r,"");
+    default:return reply(r,"Bin chưa quét được Wi-Fi. Hãy bấm Dò lại hoặc nhập tên mạng.","503 Service Unavailable");
+  }
 }
 esp_err_t handle(httpd_req_t *r){
   if(!accepting)return ESP_FAIL;
@@ -132,7 +133,7 @@ esp_err_t handle(httpd_req_t *r){
   char data[225]{};
   if(!upload&&(!n||n>=sizeof data||!receive(r,(uint8_t*)data,n)||strlen(data)!=n))
     return reply(r,"Dữ liệu không hợp lệ","400 Bad Request");
-  if(!strcmp(r->uri,"/scan")&&direct)return scanNetworks(r);
+  if(!strcmp(r->uri,"/scan")&&direct)return scanNetworks(r,data);
   if(!strcmp(r->uri,"/wifi")&&direct){
     char *pass=strchr(data,'\n');if(!pass)return reply(r,"Thiếu tên mạng","400 Bad Request");
     *pass++=0;
@@ -173,6 +174,7 @@ esp_err_t handle(httpd_req_t *r){
 void stop(){
   accepting=false;
   if(server)httpd_stop(server);
+  if(direct)picker.close(radio);
   server=nullptr;action=Event::Idle;pin[0]=0;
 }
 bool start(const char *code,bool ap){

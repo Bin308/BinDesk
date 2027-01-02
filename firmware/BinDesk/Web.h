@@ -84,7 +84,7 @@ const el=id=>document.getElementById(id);
 let busy=false;
 function message(t){el('msg').textContent=t}
 const note=el('scanNote'),nets=el('nets'),initial=note.textContent;
-let scanning=null,loadTimer,loading,baseline=null;
+let scanning=null,loadTimer,loading,baseline=null,scanAllowed=false;
 function showNetworks(text){
  const found=new Map();
  for(const line of text.split('\n')){
@@ -93,7 +93,7 @@ function showNetworks(text){
   if(!found.has(name)||found.get(name).power<+power)found.set(name,{name,power:+power,locked:locked==='1'});
  }
  nets.replaceChildren();
- note.textContent=found.size?'Chạm để chọn mạng 2,4 GHz. Sóng mạnh ở trên.':'Chưa thấy Wi-Fi 2,4 GHz. Dò lại hoặc nhập tên mạng.';
+ note.textContent=found.size?'Tìm thấy '+found.size+' mạng 2,4 GHz. Chạm để chọn.':'Chưa thấy mạng 2,4 GHz sau hai lượt dò. Bấm Dò lại hoặc nhập tên mạng ẩn.';
  for(const item of [...found.values()].sort((a,b)=>b.power-a.power)){
   const row=document.createElement('button'),name=document.createElement('bdi'),bars=document.createElement('span');
   row.type='button';name.textContent=item.name;
@@ -117,22 +117,44 @@ function showNetworks(text){
  }
  nets.scrollTop=0;
 }
-function scan(){
+function stopScan(){
+ if(scanning){scanning.abort();scanning=null}
+ el('rescan').disabled=busy
+}
+async function scan(command='auto'){
  if(el('wifi').hidden||busy||scanning)return;
  const pin=el('code').value;
  if(!/^[0-9]{6}$/.test(pin)){note.textContent=initial;el('code').focus();return}
- el('code').blur();message('');
- const req=scanning=new XMLHttpRequest();
- req.open('POST','/scan');req.setRequestHeader('X-Bin-Pin',pin);req.timeout=12000;
+ const req=scanning=new AbortController();
+ const timeout=setTimeout(()=>req.abort(),16000);
  note.textContent='Đang dò Wi-Fi 2,4 GHz…';el('rescan').disabled=true;
- req.onload=()=>{
-  if(req!==scanning||pin!==el('code').value)return;
-  if(req.status===200)showNetworks(req.responseText);
-  else note.textContent=req.status===403?'PIN sai hoặc đã hết hạn. Kiểm tra lại trên Bin.':'Chưa dò được Wi-Fi. Dò lại hoặc nhập tên mạng.'
- };
- req.onerror=req.ontimeout=()=>{note.textContent='Kiểm tra kết nối với Bin, rồi dò lại hoặc nhập tên mạng.'};
- req.onloadend=()=>{if(scanning===req){scanning=null;el('rescan').disabled=busy}};
- req.send('1')
+ let tries=0;
+ try{
+  while(scanning===req&&!req.signal.aborted){
+   const res=await fetch('/scan',{method:'POST',body:command,headers:{'X-Bin-Pin':pin},signal:req.signal,cache:'no-store'});
+   const text=await res.text();
+   if(req!==scanning||pin!==el('code').value)return;
+   if(res.status===200){showNetworks(text);return}
+   if(res.status===403){scanAllowed=false;note.textContent='PIN sai hoặc đã hết hạn. Kiểm tra lại trên Bin.';return}
+   if(res.status===202)command='poll';
+   else if(res.status!==409||++tries>2){
+    note.textContent=(res.status===503&&text)?text:'Bin đang bận. Chờ vài giây rồi bấm Dò lại.';
+    return
+   }
+   await new Promise(resolve=>setTimeout(resolve,450))
+  }
+  if(req===scanning)note.textContent='Dò quá giờ. Bấm Dò lại hoặc nhập tên mạng.'
+ }catch(e){
+  if(req===scanning)note.textContent='Kiểm tra kết nối với Wi-Fi của Bin rồi bấm Dò lại.'
+ }finally{
+  clearTimeout(timeout);
+  if(req===scanning)stopScan()
+ }
+}
+function permitScan(){
+ if(scanAllowed)return;
+ scanAllowed=true;
+ if(!el('wifi').hidden)scan()
 }
 function lockSettings(){
  baseline=null;el('deskFields').disabled=el('displayFields').disabled=true;
@@ -141,19 +163,19 @@ function lockSettings(){
 el('code').oninput=()=>{
  clearTimeout(loadTimer);
  if(loading){loading.abort();loading=null}
- if(scanning)scanning.abort();
+ stopScan();scanAllowed=false;
  lockSettings();nets.replaceChildren();note.textContent=initial;message('');
  el('retry').hidden=true;el('settingsNote').textContent='Nhập mã để tải cài đặt đã lưu.';
  if(/^[0-9]{6}$/.test(el('code').value))loadTimer=setTimeout(loadSettings,350)
 };
 el('retry').onclick=loadSettings;
-el('rescan').onclick=()=>{if(!baseline){el('code').focus();return}scan()};
+el('rescan').onclick=()=>scan('refresh');
 el('ssid').oninput=()=>{el('pass').required=false;for(const b of nets.children)b.setAttribute('aria-pressed','false')};
 function send(path,body,done){
  if(busy)return;
  const code=el('code').value;
  if(!/^[0-9]{6}$/.test(code)){el('code').focus();return message('Nhập 6 chữ số trên màn hình Bin.')}
- if(scanning){scanning.abort();note.textContent='Chọn Dò lại để tìm mạng.'}
+ if(scanning){stopScan();note.textContent='Chọn Dò lại để tìm mạng.'}
  busy=true;el('code').readOnly=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);
  const req=new XMLHttpRequest();req.open('POST','/'+path);req.setRequestHeader('X-Bin-Pin',code);req.timeout=150000;
  message('Đang gửi…');
@@ -228,20 +250,28 @@ async function loadSettings(){
  const pin=el('code').value,req=loading=new AbortController(),status=el('settingsNote');
  lockSettings();el('retry').hidden=true;status.textContent='Đang tải cài đặt…';
  const timeout=setTimeout(()=>req.abort(),15000);
- let error='Chưa tải được cài đặt. Kiểm tra kết nối rồi thử lại.';
+ let denied=false,error='Chưa tải được cài đặt. Kiểm tra kết nối rồi thử lại.';
  try{
   const res=await fetch('/settings',{cache:'no-store',headers:{'X-Bin-Pin':pin},signal:req.signal});
-  if(res.status===403)error='PIN sai hoặc đã hết hạn. Kiểm tra lại trên Bin.';
+  if(req!==loading||pin!==el('code').value)return;
+  if(res.status===403){
+   denied=true;error='PIN sai hoặc đã hết hạn. Kiểm tra lại trên Bin.';
+   note.textContent=error;scanAllowed=false
+  }
+  // Scan has its own PIN check and does not depend on parsing all settings.
+  if(res.ok||res.status===503||res.status===409)permitScan();
   if(!res.ok)throw Error();
   const text=await res.text();
   if(req!==loading||pin!==el('code').value)return;
   fillSettings(text);status.textContent='Đã tải cài đặt của Bin.';
-  if(!el('wifi').hidden)scan()
  }catch(e){
-  if(req===loading&&pin===el('code').value){lockSettings();status.textContent=error;el('retry').hidden=false}
- }finally{clearTimeout(timeout)}
+  if(req===loading&&pin===el('code').value){
+   lockSettings();status.textContent=error;el('retry').hidden=false;
+   if(!scanAllowed&&!scanning&&!nets.children.length)note.textContent=denied?error:'Chưa tải được cài đặt. Bạn vẫn có thể bấm Dò lại.'
+  }
+ }finally{clearTimeout(timeout);if(loading===req)loading=null}
 }
 fetch('/mode',{cache:'no-store'}).then(r=>r.text()).then(t=>{
- el('wifi').hidden=t!=='ap';el('remote').hidden=t!=='lan';if(t==='ap'&&baseline)scan()
+ el('wifi').hidden=t!=='ap';el('remote').hidden=t!=='lan';if(t==='ap'&&scanAllowed)scan()
 }).catch(()=>message('Mở lại mục Wi-Fi trên Bin.'));
 </script></html>)HTML";

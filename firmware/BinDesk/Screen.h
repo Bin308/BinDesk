@@ -40,7 +40,7 @@ struct Ui {
        latest[20]="",alertTitle[64]="",alertSub[72]="";
   bool online=false,apOpen=false,web=false,touchOk=false,nvs=false,codec=false,flipped=false,paired=false,
        nightActive=false,alertIsAlarm=false,weatherBusy=false,weatherFailed=false;
-  int brightness=65, step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0,shift=0,toolTab=0;
+  int wifiCount=0,brightness=65,step=0,volume=0,flash=16,mem=0,progress=0,remain=0,qrSize=0,shift=0,toolTab=0;
   Pose pose;
   Expr noticeFace=Expr::Neutral, alertFace=Expr::Happy;
   DeskSettings desk{};
@@ -415,7 +415,12 @@ struct Ui {
         snprintf(b,sizeof b,"http://%s",ip);txt(x,161,b,font18,white,-1);
         snprintf(b,sizeof b,"PIN   %s",pin);txt(x,195,b,font22,ice,-1);
         snprintf(b,sizeof b,"Còn %d:%02d",remain/60,remain%60);txt(x,222,b,font15,lavender,-1);
-        if(apOpen)button(16,249,448,"Để sau");
+        if(apOpen){
+          if(wifiCount>=0)snprintf(b,sizeof b,"%d mạng Wi-Fi",wifiCount);
+          else snprintf(b,sizeof b,"%s",wifiCount==-1?"Đang dò...":"Lỗi dò Wi-Fi");
+          txt(464,222,b,font15,wifiCount<-1?pink:ice,1);
+          button(16,249,448,"Để sau");
+        }
         else {button(16,249,216,"Đổi Wi-Fi");button(244,249,220,"Đóng",true);}
         break;
       }
@@ -449,6 +454,10 @@ struct Ui {
         }break;
       }
       case Page::Progress:
+        if(progress<0){
+          txt(240,127,notice,font22,ice);
+          txt(240,177,"Điểm phát của Bin sắp mở",font18,lavender);break;
+        }
         txt(240,104,notice,font22);g.box(50,153,380,15,7,lightPanel);
         if(progress>0)g.box(50,153,progress*380/100,15,7,ice);
         snprintf(b,sizeof b,"%d%%",progress);txt(240,200,b,font22,ice);
